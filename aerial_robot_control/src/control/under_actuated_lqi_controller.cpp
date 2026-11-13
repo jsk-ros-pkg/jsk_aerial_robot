@@ -34,6 +34,8 @@
  *********************************************************************/
 
 #include <aerial_robot_control/control/under_actuated_lqi_controller.h>
+#include <aerial_robot_msgs/float16.h>
+#include <cmath>
 
 using namespace aerial_robot_control;
 
@@ -445,6 +447,20 @@ void UnderActuatedLQIController::rosParamInit()
 
 void UnderActuatedLQIController::publishGain()
 {
+  for (int i = 0; i < motor_num_; ++i)
+    {
+      const auto& roll = roll_gains_.at(i);
+      const auto& pitch = pitch_gains_.at(i);
+      const double yaw_d = yaw_gains_.at(i)[2];
+      if (!roll.allFinite() || !pitch.allFinite() || !std::isfinite(yaw_d) ||
+          roll.cwiseAbs().maxCoeff() > 65504.0 || pitch.cwiseAbs().maxCoeff() > 65504.0 ||
+          std::abs(yaw_d) > 65504.0)
+        {
+          ROS_ERROR_THROTTLE(1.0, "Cannot publish LQI gains: non-finite or outside FP16 range");
+          return;
+        }
+    }
+
   aerial_robot_msgs::FourAxisGain four_axis_gain_msg;
   spinal::RollPitchYawTerms rpy_gain_msg; // to spinal
   rpy_gain_msg.motors.resize(motor_num_);
@@ -467,16 +483,16 @@ void UnderActuatedLQIController::publishGain()
       four_axis_gain_msg.z_i_gain.push_back(z_gains_.at(i)[1]);
       four_axis_gain_msg.z_d_gain.push_back(z_gains_.at(i)[2]);
 
-      /* to flight controller via rosserial scaling by 1000 */
-      rpy_gain_msg.motors[i].roll_p = roll_gains_.at(i)[0] * 1000;
-      rpy_gain_msg.motors[i].roll_i = roll_gains_.at(i)[1] * 1000;
-      rpy_gain_msg.motors[i].roll_d = roll_gains_.at(i)[2] * 1000;
+      /* to flight controller via rosserial as FP16 bit patterns */
+      rpy_gain_msg.motors[i].roll_p = aerial_robot_msgs::Float32ToFloat16(roll_gains_.at(i)[0]);
+      rpy_gain_msg.motors[i].roll_i = aerial_robot_msgs::Float32ToFloat16(roll_gains_.at(i)[1]);
+      rpy_gain_msg.motors[i].roll_d = aerial_robot_msgs::Float32ToFloat16(roll_gains_.at(i)[2]);
 
-      rpy_gain_msg.motors[i].pitch_p = pitch_gains_.at(i)[0] * 1000;
-      rpy_gain_msg.motors[i].pitch_i = pitch_gains_.at(i)[1] * 1000;
-      rpy_gain_msg.motors[i].pitch_d = pitch_gains_.at(i)[2] * 1000;
+      rpy_gain_msg.motors[i].pitch_p = aerial_robot_msgs::Float32ToFloat16(pitch_gains_.at(i)[0]);
+      rpy_gain_msg.motors[i].pitch_i = aerial_robot_msgs::Float32ToFloat16(pitch_gains_.at(i)[1]);
+      rpy_gain_msg.motors[i].pitch_d = aerial_robot_msgs::Float32ToFloat16(pitch_gains_.at(i)[2]);
 
-      rpy_gain_msg.motors[i].yaw_d = yaw_gains_.at(i)[2] * 1000;
+      rpy_gain_msg.motors[i].yaw_d = aerial_robot_msgs::Float32ToFloat16(yaw_gains_.at(i)[2]);
     }
   rpy_gain_pub_.publish(rpy_gain_msg);
   four_axis_gain_pub_.publish(four_axis_gain_msg);
@@ -550,6 +566,14 @@ void UnderActuatedLQIController::sendRotationalInertiaComp()
 
   Eigen::MatrixXd P = robot_model_->calcWrenchMatrixOnCoG();
   Eigen::MatrixXd p_mat_pseudo_inv_ = aerial_robot_model::pseudoinverse(P.middleRows(2, lqi_mode_));
+  Eigen::Matrix3d inertia = robot_model_->getInertia<Eigen::Matrix3d>();
+  const auto rotational_inverse = p_mat_pseudo_inv_.rightCols(lqi_mode_ - 1);
+  if (!rotational_inverse.allFinite() || !inertia.allFinite() ||
+      rotational_inverse.cwiseAbs().maxCoeff() > 65504.0 || inertia.cwiseAbs().maxCoeff() > 65504.0)
+    {
+      ROS_ERROR_THROTTLE(1.0, "Cannot publish p matrix pseudo inverse and inertia: non-finite or outside FP16 range");
+      return;
+    }
 
   spinal::PMatrixPseudoInverseWithInertia p_pseudo_inverse_with_inertia_msg; // to spinal
   p_pseudo_inverse_with_inertia_msg.pseudo_inverse.resize(motor_num_);
@@ -557,22 +581,21 @@ void UnderActuatedLQIController::sendRotationalInertiaComp()
   for(int i = 0; i < motor_num_; ++i)
     {
       /* the p matrix pseudo inverse and inertia */
-      p_pseudo_inverse_with_inertia_msg.pseudo_inverse[i].r = p_mat_pseudo_inv_(i, 1) * 1000;
-      p_pseudo_inverse_with_inertia_msg.pseudo_inverse[i].p = p_mat_pseudo_inv_(i, 2) * 1000;
+      p_pseudo_inverse_with_inertia_msg.pseudo_inverse[i].r = aerial_robot_msgs::Float32ToFloat16(p_mat_pseudo_inv_(i, 1));
+      p_pseudo_inverse_with_inertia_msg.pseudo_inverse[i].p = aerial_robot_msgs::Float32ToFloat16(p_mat_pseudo_inv_(i, 2));
       if(lqi_mode_ == 4)
-        p_pseudo_inverse_with_inertia_msg.pseudo_inverse[i].y = p_mat_pseudo_inv_(i, 3) * 1000;
+        p_pseudo_inverse_with_inertia_msg.pseudo_inverse[i].y = aerial_robot_msgs::Float32ToFloat16(p_mat_pseudo_inv_(i, 3));
       else
         p_pseudo_inverse_with_inertia_msg.pseudo_inverse[i].y = 0;
     }
 
   /* the articulated inertia */
-  Eigen::Matrix3d inertia = robot_model_->getInertia<Eigen::Matrix3d>();
-  p_pseudo_inverse_with_inertia_msg.inertia[0] = inertia(0, 0) * 1000;
-  p_pseudo_inverse_with_inertia_msg.inertia[1] = inertia(1, 1) * 1000;
-  p_pseudo_inverse_with_inertia_msg.inertia[2] = inertia(2, 2) * 1000;
-  p_pseudo_inverse_with_inertia_msg.inertia[3] = inertia(0, 1) * 1000;
-  p_pseudo_inverse_with_inertia_msg.inertia[4] = inertia(1, 2) * 1000;
-  p_pseudo_inverse_with_inertia_msg.inertia[5] = inertia(0, 2) * 1000;
+  p_pseudo_inverse_with_inertia_msg.inertia[0] = aerial_robot_msgs::Float32ToFloat16(inertia(0, 0));
+  p_pseudo_inverse_with_inertia_msg.inertia[1] = aerial_robot_msgs::Float32ToFloat16(inertia(1, 1));
+  p_pseudo_inverse_with_inertia_msg.inertia[2] = aerial_robot_msgs::Float32ToFloat16(inertia(2, 2));
+  p_pseudo_inverse_with_inertia_msg.inertia[3] = aerial_robot_msgs::Float32ToFloat16(inertia(0, 1));
+  p_pseudo_inverse_with_inertia_msg.inertia[4] = aerial_robot_msgs::Float32ToFloat16(inertia(1, 2));
+  p_pseudo_inverse_with_inertia_msg.inertia[5] = aerial_robot_msgs::Float32ToFloat16(inertia(0, 2));
 
   p_matrix_pseudo_inverse_inertia_pub_.publish(p_pseudo_inverse_with_inertia_msg);
 }

@@ -10,6 +10,8 @@
 #endif
 
 #include "flight_control/attitude/attitude_control.h"
+#include "util/float16.h"
+#include <cmath>
 
 #ifdef SIMULATION
 #include <sensor_msgs/JointState.h>
@@ -346,20 +348,20 @@ void AttitudeController::update(void)
 
             if(axis == X)
               {
-                control_feedback_state_msg_.roll_p = error_angle[axis] * 1000;
-                control_feedback_state_msg_.roll_i = error_angle_i_[axis] * 1000;
-                control_feedback_state_msg_.roll_d = vel[axis]  * 1000;
+                control_feedback_state_msg_.roll_p = Float32ToFloat16(error_angle[axis]);
+                control_feedback_state_msg_.roll_i = Float32ToFloat16(error_angle_i_[axis]);
+                control_feedback_state_msg_.roll_d = Float32ToFloat16(vel[axis]);
               }
             if(axis == Y)
               {
-                control_feedback_state_msg_.pitch_p = error_angle[axis] * 1000;
-                control_feedback_state_msg_.pitch_i = error_angle_i_[axis] * 1000;
-                control_feedback_state_msg_.pitch_d = vel[axis]  * 1000;
+                control_feedback_state_msg_.pitch_p = Float32ToFloat16(error_angle[axis]);
+                control_feedback_state_msg_.pitch_i = Float32ToFloat16(error_angle_i_[axis]);
+                control_feedback_state_msg_.pitch_d = Float32ToFloat16(vel[axis]);
 
               }
             if(axis == Z)
               {
-                control_feedback_state_msg_.yaw_d = vel[axis] * 1000;
+                control_feedback_state_msg_.yaw_d = Float32ToFloat16(vel[axis]);
               }
           }
 
@@ -376,21 +378,21 @@ void AttitudeController::update(void)
                 if(axis == X)
                   {
                     roll_pitch_term_[i] = p_term + i_term + d_term; // [N]
-                    control_term_msg_.motors[i].roll_p = p_term * 1000;
-                    control_term_msg_.motors[i].roll_i= i_term * 1000;
-                    control_term_msg_.motors[i].roll_d = d_term * 1000;
+                    control_term_msg_.motors[i].roll_p = Float32ToFloat16(p_term);
+                    control_term_msg_.motors[i].roll_i = Float32ToFloat16(i_term);
+                    control_term_msg_.motors[i].roll_d = Float32ToFloat16(d_term);
                   }
                 if(axis == Y)
                   {
                     roll_pitch_term_[i] += (p_term + i_term + d_term); // [N]
-                    control_term_msg_.motors[i].pitch_p = p_term * 1000;
-                    control_term_msg_.motors[i].pitch_i = i_term * 1000;
-                    control_term_msg_.motors[i].pitch_d = d_term * 1000;
+                    control_term_msg_.motors[i].pitch_p = Float32ToFloat16(p_term);
+                    control_term_msg_.motors[i].pitch_i = Float32ToFloat16(i_term);
+                    control_term_msg_.motors[i].pitch_d = Float32ToFloat16(d_term);
                   }
                 if(axis == Z)
                   {
                     yaw_term_[i] = extra_yaw_pi_term_[i] + d_term;
-                    control_term_msg_.motors[i].yaw_d = d_term * 1000; //d_term;
+                    control_term_msg_.motors[i].yaw_d = Float32ToFloat16(d_term);
                   }
               }
 
@@ -586,12 +588,14 @@ void AttitudeController::rpyGainCallback( const spinal::RollPitchYawTerms &gain_
 
   /* check the number of motor which should be equal to the ros thrust */
 #ifdef SIMULATION
+  const unsigned int gain_count = gain_msg.motors.size();
   if(gain_msg.motors.size() != motor_number_ && gain_msg.motors.size() != 1)
     {
       ROS_ERROR("rpy gain: motor number is not identical between fc:%d and pc:%d", motor_number_, (int)gain_msg.motors.size());
       return;
     }
 #else
+  const unsigned int gain_count = gain_msg.motors_length;
   if(gain_msg.motors_length != motor_number_ && gain_msg.motors_length != 1)
     {
       nh_->logerror("rpy gain: motor number is not identical between fc and pc");
@@ -599,24 +603,46 @@ void AttitudeController::rpyGainCallback( const spinal::RollPitchYawTerms &gain_
     }
 #endif
 
+  struct DecodedGain
+  {
+    float roll_p, roll_i, roll_d, pitch_p, pitch_i, pitch_d, yaw_d;
+  };
+  DecodedGain gains[MAX_MOTOR_NUMBER];
+  for (unsigned int i = 0; i < gain_count; ++i)
+    {
+      const auto& source = gain_msg.motors[i];
+      gains[i] = {float16ToFloat32(source.roll_p), float16ToFloat32(source.roll_i),
+                  float16ToFloat32(source.roll_d), float16ToFloat32(source.pitch_p),
+                  float16ToFloat32(source.pitch_i), float16ToFloat32(source.pitch_d),
+                  float16ToFloat32(source.yaw_d)};
+      const auto& gain = gains[i];
+      if (!std::isfinite(gain.roll_p) || !std::isfinite(gain.roll_i) || !std::isfinite(gain.roll_d) ||
+          !std::isfinite(gain.pitch_p) || !std::isfinite(gain.pitch_i) || !std::isfinite(gain.pitch_d) ||
+          !std::isfinite(gain.yaw_d))
+        {
+#ifdef SIMULATION
+          ROS_ERROR("rpy gain: non-finite FP16 value");
+#else
+          nh_->logerror("rpy gain: non-finite FP16 value");
+#endif
+          return;
+        }
+    }
+
 #ifndef SIMULATION
   /* mutex to protect the completion of following update  */
   if(mutex_ != NULL) osMutexWait(*mutex_, osWaitForever);
 #endif
 
-#ifdef SIMULATION
-  if(gain_msg.motors.size() == 1)
-#else
-  if(gain_msg.motors_length == 1)
-#endif
+  if(gain_count == 1)
     {
-      torque_p_gain_[X] = gain_msg.motors[0].roll_p * 0.001f;
-      torque_p_gain_[Y] = gain_msg.motors[0].pitch_p * 0.001f;
-      torque_i_gain_[X] = gain_msg.motors[0].roll_i * 0.001f;
-      torque_i_gain_[Y] = gain_msg.motors[0].pitch_i * 0.001f;
-      torque_d_gain_[X] = gain_msg.motors[0].roll_d * 0.001f;
-      torque_d_gain_[Y] = gain_msg.motors[0].pitch_d * 0.001f;
-      torque_d_gain_[Z] = gain_msg.motors[0].yaw_d * 0.001f;
+      torque_p_gain_[X] = gains[0].roll_p;
+      torque_p_gain_[Y] = gains[0].pitch_p;
+      torque_i_gain_[X] = gains[0].roll_i;
+      torque_i_gain_[Y] = gains[0].pitch_i;
+      torque_d_gain_[X] = gains[0].roll_d;
+      torque_d_gain_[Y] = gains[0].pitch_d;
+      torque_d_gain_[Z] = gains[0].yaw_d;
 
       thrustGainMapping(); // gain mapping
     }
@@ -624,13 +650,13 @@ void AttitudeController::rpyGainCallback( const spinal::RollPitchYawTerms &gain_
     {
       for(int i = 0; i < motor_number_; i++)
         {
-          thrust_p_gain_[i][X] = gain_msg.motors[i].roll_p * 0.001f;
-          thrust_i_gain_[i][X] = gain_msg.motors[i].roll_i * 0.001f;
-          thrust_d_gain_[i][X] = gain_msg.motors[i].roll_d * 0.001f;
-          thrust_p_gain_[i][Y] = gain_msg.motors[i].pitch_p * 0.001f;
-          thrust_i_gain_[i][Y] = gain_msg.motors[i].pitch_i * 0.001f;
-          thrust_d_gain_[i][Y] = gain_msg.motors[i].pitch_d * 0.001f;
-          thrust_d_gain_[i][Z] = gain_msg.motors[i].yaw_d * 0.001f;
+          thrust_p_gain_[i][X] = gains[i].roll_p;
+          thrust_i_gain_[i][X] = gains[i].roll_i;
+          thrust_d_gain_[i][X] = gains[i].roll_d;
+          thrust_p_gain_[i][Y] = gains[i].pitch_p;
+          thrust_i_gain_[i][Y] = gains[i].pitch_i;
+          thrust_d_gain_[i][Y] = gains[i].pitch_d;
+          thrust_d_gain_[i][Z] = gains[i].yaw_d;
         }
     }
   maxYawGainIndex();
@@ -839,6 +865,32 @@ void AttitudeController::pMatrixInertiaCallback(const spinal::PMatrixPseudoInver
     }
 #endif
 
+  float inverse[MAX_MOTOR_NUMBER][3];
+  float inertia[6];
+  bool finite = true;
+  for (int i = 0; i < motor_number_; ++i)
+    {
+      inverse[i][0] = float16ToFloat32(msg.pseudo_inverse[i].r);
+      inverse[i][1] = float16ToFloat32(msg.pseudo_inverse[i].p);
+      inverse[i][2] = float16ToFloat32(msg.pseudo_inverse[i].y);
+      for (int axis = 0; axis < 3; ++axis)
+        finite = finite && std::isfinite(inverse[i][axis]);
+    }
+  for (int i = 0; i < 6; ++i)
+    {
+      inertia[i] = float16ToFloat32(msg.inertia[i]);
+      finite = finite && std::isfinite(inertia[i]);
+    }
+  if (!finite)
+    {
+#ifdef SIMULATION
+      ROS_ERROR("p matrix pseudo inverse and inertia: non-finite FP16 value");
+#else
+      nh_->logerror("p matrix pseudo inverse and inertia: non-finite FP16 value");
+#endif
+      return;
+    }
+
 #ifndef SIMULATION
   /* mutex to protect the completion of following update  */
   if(mutex_ != NULL) osMutexWait(*mutex_, osWaitForever);
@@ -846,15 +898,15 @@ void AttitudeController::pMatrixInertiaCallback(const spinal::PMatrixPseudoInver
 
   for(int i = 0; i < motor_number_; i ++)
     {
-      p_matrix_pseudo_inverse_[i][0] = msg.pseudo_inverse[i].r * 0.001f;
-      p_matrix_pseudo_inverse_[i][1] = msg.pseudo_inverse[i].p * 0.001f;
-      p_matrix_pseudo_inverse_[i][2] = msg.pseudo_inverse[i].y * 0.001f;
+      p_matrix_pseudo_inverse_[i][0] = inverse[i][0];
+      p_matrix_pseudo_inverse_[i][1] = inverse[i][1];
+      p_matrix_pseudo_inverse_[i][2] = inverse[i][2];
     }
 
   /* inertia */
-  inertia_ = ap::Matrix3f(msg.inertia[0] * 0.001f, msg.inertia[3] * 0.001f, msg.inertia[5] * 0.001f,
-                          msg.inertia[3] * 0.001f, msg.inertia[1] * 0.001f, msg.inertia[4] * 0.001f,
-                          msg.inertia[5] * 0.001f, msg.inertia[4] * 0.001f, msg.inertia[2] * 0.001f);
+  inertia_ = ap::Matrix3f(inertia[0], inertia[3], inertia[5],
+                        inertia[3], inertia[1], inertia[4],
+                        inertia[5], inertia[4], inertia[2]);
 
 #ifndef SIMULATION
   /* mutex to protect the completion of following update  */

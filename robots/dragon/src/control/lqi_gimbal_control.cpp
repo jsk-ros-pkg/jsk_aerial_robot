@@ -1,4 +1,6 @@
 #include <dragon/control/lqi_gimbal_control.h>
+#include <aerial_robot_msgs/float16.h>
+#include <cmath>
 
 using namespace aerial_robot_model;
 using namespace aerial_robot_control;
@@ -60,9 +62,21 @@ void DragonLQIGimbalController::attControlFeedbackStateCallback(const spinal::Ro
   /* reproduce the control term about attitude in spinal based on LQI, instead of the roll/pitch control from pose linear controller  */
   /* -- only consider the P term and I term, since D term (angular velocity from gyro) in current Dragon platform is too noisy -- */
 
+  const float roll_p = aerial_robot_msgs::float16ToFloat32(msg->roll_p);
+  const float roll_i = aerial_robot_msgs::float16ToFloat32(msg->roll_i);
+  const float pitch_p = aerial_robot_msgs::float16ToFloat32(msg->pitch_p);
+  const float pitch_i = aerial_robot_msgs::float16ToFloat32(msg->pitch_i);
+  if (!std::isfinite(roll_p) || !std::isfinite(roll_i) ||
+      !std::isfinite(pitch_p) || !std::isfinite(pitch_i))
+    {
+      ROS_ERROR_THROTTLE(1.0, "Cannot update LQI attitude terms: non-finite FP16 feedback");
+      return;
+    }
+
   for(int i = 0; i < motor_num_; i++)
     {
-      lqi_att_terms_.at(i) = -roll_gains_.at(i)[0] * (msg->roll_p / 1000.0) + roll_gains_.at(i)[1] * (msg->roll_i / 1000.0) + (-pitch_gains_.at(i)[0]) * (msg->pitch_p / 1000.0) + pitch_gains_.at(i)[1] * (msg->pitch_i / 1000.0);
+      lqi_att_terms_.at(i) = -roll_gains_.at(i)[0] * roll_p + roll_gains_.at(i)[1] * roll_i +
+        (-pitch_gains_.at(i)[0]) * pitch_p + pitch_gains_.at(i)[1] * pitch_i;
     }
 }
 

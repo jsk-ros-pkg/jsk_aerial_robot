@@ -35,6 +35,8 @@
 
 
 #include <aerial_robot_control/control/base/pose_linear_controller.h>
+#include <aerial_robot_msgs/float16.h>
+#include <cmath>
 
 namespace aerial_robot_control
 {
@@ -354,6 +356,31 @@ namespace aerial_robot_control
   {
     /* ros publish */
     pid_pub_.publish(pid_msg_);
+  }
+
+  bool PoseLinearController::encodeAttitudeGains(spinal::RollPitchYawTerm& gains)
+  {
+    const double values[] = {
+      pid_controllers_.at(ROLL).getPGain(), pid_controllers_.at(ROLL).getIGain(),
+      pid_controllers_.at(ROLL).getDGain(), pid_controllers_.at(PITCH).getPGain(),
+      pid_controllers_.at(PITCH).getIGain(), pid_controllers_.at(PITCH).getDGain(),
+      pid_controllers_.at(YAW).getDGain()
+    };
+    for (double value : values)
+      if (!std::isfinite(value) || std::abs(value) > 65504.0)
+        {
+          ROS_ERROR_THROTTLE(1.0, "Cannot publish attitude gains: non-finite or outside FP16 range");
+          return false;
+        }
+
+    gains.roll_p = aerial_robot_msgs::Float32ToFloat16(values[0]);
+    gains.roll_i = aerial_robot_msgs::Float32ToFloat16(values[1]);
+    gains.roll_d = aerial_robot_msgs::Float32ToFloat16(values[2]);
+    gains.pitch_p = aerial_robot_msgs::Float32ToFloat16(values[3]);
+    gains.pitch_i = aerial_robot_msgs::Float32ToFloat16(values[4]);
+    gains.pitch_d = aerial_robot_msgs::Float32ToFloat16(values[5]);
+    gains.yaw_d = aerial_robot_msgs::Float32ToFloat16(values[6]);
+    return true;
   }
 
   void PoseLinearController::cfgPidCallback(aerial_robot_control::PIDConfig &config, uint32_t level, std::vector<int> controller_indices)
