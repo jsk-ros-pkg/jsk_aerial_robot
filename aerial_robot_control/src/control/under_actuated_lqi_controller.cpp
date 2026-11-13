@@ -113,7 +113,6 @@ void UnderActuatedLQIController::gainGeneratorFunc()
         {
           if(optimalGain())
             {
-              clampGain();
               publishGain();
             }
           else
@@ -135,7 +134,6 @@ void UnderActuatedLQIController::activate()
 
   // publish gains in start phase for general multirotor
   if(optimalGain()) {
-    clampGain();
     publishGain();
     ROS_INFO_NAMED("LQI gain generator", "LQI gain generator: send LQI gains");
   }
@@ -347,59 +345,6 @@ bool UnderActuatedLQIController::optimalGain()
   return true;
 }
 
-void UnderActuatedLQIController::clampGain()
-{
-  /* avoid the violation of 16int_t range because of spinal::RollPitchYawTerms */
-  double max_gain_thresh = 32.767;
-  double max_roll_p_gain = 0, max_roll_d_gain = 0, max_pitch_p_gain = 0, max_pitch_d_gain = 0, max_yaw_d_gain = 0;
-  for(int i = 0; i < motor_num_; ++i)
-    {
-      if(max_roll_p_gain < fabs(roll_gains_.at(i)[0])) max_roll_p_gain = fabs(roll_gains_.at(i)[0]);
-      if(max_roll_d_gain < fabs(roll_gains_.at(i)[2])) max_roll_d_gain = fabs(roll_gains_.at(i)[2]);
-      if(max_pitch_p_gain < fabs(pitch_gains_.at(i)[0])) max_pitch_p_gain = fabs(pitch_gains_.at(i)[0]);
-      if(max_pitch_d_gain < fabs(pitch_gains_.at(i)[2])) max_pitch_d_gain = fabs(pitch_gains_.at(i)[2]);
-      if(max_yaw_d_gain < fabs(yaw_gains_.at(i)[2])) max_yaw_d_gain = fabs(yaw_gains_.at(i)[2]);
-    }
-
-  double roll_p_gain_scale = 1, roll_d_gain_scale = 1, pitch_p_gain_scale = 1, pitch_d_gain_scale = 1, yaw_d_gain_scale = 1;
-  if(max_roll_p_gain > max_gain_thresh)
-    {
-      ROS_WARN_STREAM_NAMED("LQI gain generator", "LQI gain generator: the max roll p gain violate the range of int16_t: " << max_roll_p_gain);
-      roll_p_gain_scale = max_gain_thresh / max_roll_p_gain;
-    }
-  if(max_roll_d_gain > max_gain_thresh)
-    {
-      ROS_WARN_STREAM_NAMED("LQI gain generator", "LQI gain generator: the max roll d gain violate the range of int16_t: " << max_roll_d_gain);
-      roll_d_gain_scale = max_gain_thresh / max_roll_d_gain;
-    }
-  if(max_pitch_p_gain > max_gain_thresh)
-    {
-      ROS_WARN_STREAM_NAMED("LQI gain generator", "LQI gain generator: the max pitch p gain violate the range of int16_t: " << max_pitch_p_gain);
-      pitch_p_gain_scale = max_gain_thresh / max_pitch_p_gain;
-    }
-  if(max_pitch_d_gain > max_gain_thresh)
-    {
-      ROS_WARN_STREAM_NAMED("LQI gain generator", "LQI gain generator: the max pitch d gain violate the range of int16_t: " << max_pitch_d_gain);
-      pitch_d_gain_scale = max_gain_thresh / max_pitch_d_gain;
-    }
-  if(max_yaw_d_gain > max_gain_thresh)
-    {
-      ROS_WARN_STREAM_NAMED("LQI gain generator", "LQI gain generator: the max yaw d gain violate the range of int16_t: " << max_yaw_d_gain);
-      yaw_d_gain_scale = max_gain_thresh / max_yaw_d_gain;
-    }
-
-  for(int i = 0; i < motor_num_; ++i)
-    {
-      roll_gains_.at(i)[0] *= roll_p_gain_scale;
-      roll_gains_.at(i)[2] *= roll_d_gain_scale;
-
-      pitch_gains_.at(i)[0] *= pitch_p_gain_scale;
-      pitch_gains_.at(i)[2] *= pitch_d_gain_scale;
-
-      yaw_gains_.at(i)[2] *= yaw_d_gain_scale;
-    }
-}
-
 bool UnderActuatedLQIController::checkRobotModel()
 {
   if(!robot_model_->initialized())
@@ -416,7 +361,6 @@ void UnderActuatedLQIController::rosParamInit()
 {
   ros::NodeHandle control_nh(nh_, "controller");
   ros::NodeHandle lqi_nh(control_nh, "lqi");
-  getParam<bool>(lqi_nh, "clamp_gain", clamp_gain_, true);
   getParam<bool>(lqi_nh, "realtime_update", realtime_update_, false);
   getParam<bool>(lqi_nh, "gyro_moment_compensation", gyro_moment_compensation_, false);
 
@@ -549,7 +493,6 @@ void UnderActuatedLQIController::cfgLQICallback(aerial_robot_control::LQIConfig 
         // instantly modify gain if no joint angles
 
         if(optimalGain()) {
-          clampGain();
           publishGain();
         }
         else {
