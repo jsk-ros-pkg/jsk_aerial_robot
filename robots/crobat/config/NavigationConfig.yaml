@@ -14,7 +14,7 @@ navigation:
     "4": 90
 
   z_convergent_thresh: 0.15
-  takeoff_height: 1.0 # 0.4
+  takeoff_height: 0.4 # 0.4
   outdoor_takeoff_height: 1.5
 
   # teleop operation
@@ -36,10 +36,5 @@ navigation:
   gps_waypoint_check_du: 1.0
 
   # desire tilt
-<<<<<<< Updated upstream
   baselink_rot_pub_interval: 0.08
   baselink_rot_change_thresh: 0.004 # 0.2 hz -> 0.04; 0.01 hz-> 0.02
-=======
-  baselink_rot_pub_interval: 0.2
-  baselink_rot_change_thresh: 0.04 # 0.2 hz -> 0.04; 0.01 hz-> 0.02
->>>>>>> Stashed changes
