@@ -39,6 +39,10 @@ RadxaBoardIo::~RadxaBoardIo()
 
 bool RadxaBoardIo::init()
 {
+  if (config_.servo_backend != "pwm" && config_.servo_backend != "scs0002") {
+    std::cerr << "Unknown servo_backend: " << config_.servo_backend << std::endl;
+    return false;
+  }
   if (!i2c_.open()) {
     return false;
   }
@@ -73,7 +77,30 @@ bool RadxaBoardIo::init()
     std::cerr << "four dshot_spi_devices are required" << std::endl;
     return false;
   }
+  stopDshotOutputs();
+  if (!initServos()) {
+    return false;
+  }
 
+  initialized_ = true;
+  direction_state_ = DshotDirectionState::Disarmed;
+  direction_deadline_ = std::chrono::steady_clock::now() + kDirectionStartupStop;
+  direction_command_frames_sent_ = 0;
+  direction_command_for_arm_ = false;
+  last_dshot_enabled_ = false;
+  return true;
+}
+
+bool RadxaBoardIo::initServos()
+{
+  if (config_.servo_backend == "scs0002") {
+    scs_ = std::make_unique<ScsServoDriver>(config_.scs);
+    return scs_->start();
+  }
+  if (!std::isfinite(config_.pwm_angle_range) || config_.pwm_angle_range <= 0.0F) {
+    std::cerr << "pwm_angle_range must be finite and positive" << std::endl;
+    return false;
+  }
   for (std::size_t i = 0; i < pwm_.size(); ++i) {
     pwm_[i] = std::make_unique<PwmDriver>(
         config_.pwm[i].chip, config_.pwm[i].channel,
@@ -85,19 +112,10 @@ bool RadxaBoardIo::init()
                 << config_.pwm[i].channel << ")" << std::endl;
       return false;
     }
+    const float initial_duty = config_.pwm_initial_duty[i];
+    const float duty = std::isfinite(initial_duty) ? std::clamp(initial_duty, 0.0F, 1.0F) : 0.5F;
+    pwm_states_[i] = {duty * config_.pwm_angle_range, 0, true};
   }
-
-  initialized_ = true;
-  direction_state_ = DshotDirectionState::Disarmed;
-  direction_deadline_ = std::chrono::steady_clock::now() +
-                        kDirectionStartupStop;
-  direction_command_frames_sent_ = 0;
-  direction_command_for_arm_ = false;
-  last_dshot_enabled_ = false;
-  // Leave the PWM channels enabled for the first servo update. stopOutputs()
-  // disables them and is reserved for shutdown; only DShot needs an explicit
-  // stop frame here.
-  stopDshotOutputs();
   return true;
 }
 
@@ -273,20 +291,39 @@ bool RadxaBoardIo::setMotorOutputs(const float* values, std::size_t count,
     }
   }
 
-  for (std::size_t i = 0; i < pwm_.size(); ++i) {
-    const std::size_t output_index = i + 4;
-    float duty = output_index < count ? values[output_index] : 0.5F;
-    if (!std::isfinite(duty)) {
-      duty = 0.5F;
-      success = false;
-    }
-    // This matches spinal TIM4: normalized output is the timer duty ratio.
-    duty = std::clamp(duty, 0.0F, 1.0F);
-    if (!pwm_[i]->setDutyCycle(duty)) {
+  return success;
+}
+
+bool RadxaBoardIo::setServoTargets(const ServoTargets& targets)
+{
+  if (!initialized_) {
+    return false;
+  }
+  auto checked = targets;
+  bool success = true;
+  for (std::size_t slot = 0; slot < servoCount(); ++slot) {
+    if (!std::isfinite(checked[slot].angle_deg)) {
+      checked[slot] = {};
       success = false;
     }
   }
+  if (scs_) {
+    scs_->setTargets(checked);
+    return success;
+  }
+
+  for (std::size_t slot = 0; slot < pwm_.size(); ++slot) {
+    const float angle = std::clamp(checked[slot].angle_deg, 0.0F, config_.pwm_angle_range);
+    const float duty = checked[slot].enabled ? angle / config_.pwm_angle_range : 0.0F;
+    success = pwm_[slot]->setDutyCycle(duty) && success;
+    pwm_states_[slot] = {angle, 0, true};
+  }
   return success;
+}
+
+ServoStates RadxaBoardIo::servoStates() const
+{
+  return scs_ ? scs_->states() : pwm_states_;
 }
 
 void RadxaBoardIo::stopDshotOutputs()
@@ -300,7 +337,11 @@ void RadxaBoardIo::stopDshotOutputs()
 
 void RadxaBoardIo::stopOutputs()
 {
+  initialized_ = false;
   stopDshotOutputs();
+  if (scs_) {
+    scs_->stop();
+  }
   for (auto& driver : pwm_) {
     if (driver) {
       // Do not command 0 degrees during shutdown. Keep the last duty value in
@@ -319,6 +360,16 @@ void RadxaBoardIo::setAdcScale(float adc_scale)
 std::size_t RadxaBoardIo::dshotChannelCount() const
 {
   return dshot_.size();
+}
+
+std::size_t RadxaBoardIo::servoCount() const
+{
+  return scs_ ? config_.scs.ids.size() : pwm_.size();
+}
+
+bool RadxaBoardIo::usesScsServos() const
+{
+  return scs_ != nullptr;
 }
 
 }  // namespace radxa

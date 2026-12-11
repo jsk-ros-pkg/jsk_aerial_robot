@@ -14,6 +14,7 @@ find_package(catkin REQUIRED COMPONENTS
   std_srvs
 )
 find_package(PkgConfig REQUIRED)
+find_package(Threads REQUIRED)
 pkg_check_modules(PERIPHERY REQUIRED libperiphery)
 
 catkin_package(
@@ -37,10 +38,13 @@ add_library(radxa_hw
   src/icm20948.cpp
   src/pwm_driver.cpp
   src/radxa_board_io.cpp
+  src/scs_servo_driver.cpp
+  src/uart_driver.cpp
 )
 target_link_libraries(radxa_hw
   ${PERIPHERY_LIBRARIES}
   ${roscpp_LIBRARIES}
+  ${CMAKE_THREAD_LIBS_INIT}
 )
 add_dependencies(radxa_hw ${catkin_EXPORTED_TARGETS})
 
@@ -67,22 +71,22 @@ target_link_libraries(radxa_flight_controller_node
 )
 add_dependencies(radxa_flight_controller_node ${catkin_EXPORTED_TARGETS})
 
-add_executable(imu_test src/imu_test.cpp)
+add_executable(imu_test src/test/imu_test.cpp)
 target_link_libraries(imu_test radxa_hw ${catkin_LIBRARIES})
 
-add_executable(adc_test src/adc_test.cpp)
+add_executable(adc_test src/test/adc_test.cpp)
 target_link_libraries(adc_test radxa_hw ${catkin_LIBRARIES})
 
-add_executable(dshot_test src/dshot_test.cpp)
+add_executable(dshot_test src/test/dshot_test.cpp)
 target_link_libraries(dshot_test radxa_hw ${catkin_LIBRARIES})
 
-add_executable(dshot_beacon_test src/dshot_beacon_test.cpp)
+add_executable(dshot_beacon_test src/test/dshot_beacon_test.cpp)
 target_link_libraries(dshot_beacon_test radxa_hw ${catkin_LIBRARIES})
 
-add_executable(dshot_arm_test src/dshot_arm_test.cpp)
+add_executable(dshot_arm_test src/test/dshot_arm_test.cpp)
 target_link_libraries(dshot_arm_test radxa_hw ${catkin_LIBRARIES})
 
-add_executable(pwm_test src/pwm_test.cpp)
+add_executable(pwm_test src/test/pwm_test.cpp)
 target_link_libraries(pwm_test radxa_hw ${catkin_LIBRARIES})
 
 catkin_install_python(PROGRAMS

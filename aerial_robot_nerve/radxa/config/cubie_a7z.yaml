@@ -50,6 +50,9 @@ dshot_spi_speed_hz: 1600000
 dshot_reversed: [false, true, false, true]
 require_all_dshot_channels: false
 
+# Select pwm or scs0002 at launch using radxa_config.
+servo_backend: scs0002
+
 # Conventional PWM output ports 5..8. Verify numbering under
 # /sys/class/pwm after installing the Cubie A7Z overlays.
 pwm_chips: [10, 10, 10, 10]
@@ -59,8 +62,25 @@ pwm_frequency_hz: 500.0
 # These become normalized PWM duty values on physical ports 5..8.
 pwm_angle_range: 180.0
 pwm_initial_duty: [0.5, 0.5, 0.5, 0.5]
-# PWM servos have no angle sensor; publish the last command as an estimated
-# spinal-compatible servo state for robot-model updates.
+
+# SCS0002-C001 via a one-wire TTL converter with automatic direction control.
+# List bus IDs in gimbal order (up to four). Calibration lists, when present,
+# have one entry per ID. Set the actual Linux UART device and measured limits
+# before selecting this backend. A logical angle of 90 degrees is center_counts.
+scs:
+  device: /dev/ttyAS3  # UART3 TX on pin 5 and RX on pin 3.
+  baud_rate: 500000
+  ids: [1, 2, 3, 4]
+  # center_counts: [511, 511, 511, 511]
+  # directions: [1, 1, 1, 1]
+  # min_counts: [0, 0, 0, 0]
+  # max_counts: [1023, 1023, 1023, 1023]
+  counts_per_degree: 3.7888888889
+  update_rate_hz: 200.0
+  response_timeout_ms: 5
+  rx_echo: false
+
+# PWM publishes commanded angles and SCS0002 publishes measured angles.
 servo_state_rate_hz: 50.0
 
 control_rate_hz: 1000.0

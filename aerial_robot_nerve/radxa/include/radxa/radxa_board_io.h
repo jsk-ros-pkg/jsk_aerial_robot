@@ -13,6 +13,7 @@
 #include <radxa/i2c_driver.h>
 #include <radxa/icm20948.h>
 #include <radxa/pwm_driver.h>
+#include <radxa/scs_servo_driver.h>
 
 namespace radxa
 {
@@ -35,11 +36,16 @@ struct RadxaBoardConfig
   std::array<bool, 4> dshot_reversed{{false, false, false, false}};
   bool require_all_dshot_channels{false};
 
+  std::string servo_backend{"pwm"};
+  ScsServoDriver::Config scs;
+
   // Physical output ports 5..8. Defaults retain the mapping from the
   // original Cubie A7Z prototype; verify pwmchip numbering after overlays.
   std::array<PwmConfig, 4> pwm{{
       {10, 7}, {20, 1}, {20, 2}, {20, 3}}};
   double pwm_frequency_hz{500.0};
+  float pwm_angle_range{180.0F};
+  std::array<float, kServoCount> pwm_initial_duty{{0.5F, 0.5F, 0.5F, 0.5F}};
 };
 
 class RadxaBoardIo : public BoardIo
@@ -55,10 +61,14 @@ public:
                    std::array<float, 3>& applied_bias);
   bool setMotorOutputs(const float* values, std::size_t count,
                        bool dshot_enabled) override;
+  bool setServoTargets(const ServoTargets& targets) override;
+  ServoStates servoStates() const override;
   void stopOutputs() override;
 
   void setAdcScale(float adc_scale);
   std::size_t dshotChannelCount() const;
+  std::size_t servoCount() const;
+  bool usesScsServos() const;
 
   static uint16_t normalizedToDshot(float value, bool enabled);
 
@@ -72,6 +82,7 @@ private:
     Ready
   };
 
+  bool initServos();
   void stopDshotOutputs();
 
   RadxaBoardConfig config_;
@@ -79,7 +90,9 @@ private:
   Icm20948 imu_;
   Ads1015 adc_;
   std::vector<std::unique_ptr<DshotDriver>> dshot_;
-  std::array<std::unique_ptr<PwmDriver>, 4> pwm_;
+  std::array<std::unique_ptr<PwmDriver>, kServoCount> pwm_;
+  std::unique_ptr<ScsServoDriver> scs_;
+  ServoStates pwm_states_{};
   DshotDirectionState direction_state_{DshotDirectionState::Disarmed};
   std::chrono::steady_clock::time_point direction_deadline_{};
   std::size_t direction_command_frames_sent_{0};

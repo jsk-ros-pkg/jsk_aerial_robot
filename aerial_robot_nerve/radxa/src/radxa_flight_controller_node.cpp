@@ -5,10 +5,11 @@
 #include <cstring>
 #include <fcntl.h>
 #include <iostream>
-#include <memory>
+#include <limits>
 #include <string>
 #include <sys/file.h>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 #include <ros/ros.h>
@@ -75,9 +76,56 @@ void loadArray(ros::NodeHandle& nh, const std::string& name,
   std::copy(parameter.begin(), parameter.end(), values.begin());
 }
 
-radxa::RadxaBoardConfig loadBoardConfig(ros::NodeHandle& pnh)
+template <typename T>
+bool loadParam(ros::NodeHandle& nh, const std::string& name, T& value)
 {
-  radxa::RadxaBoardConfig config;
+  if (!nh.hasParam(name) || nh.getParam(name, value)) {
+    return true;
+  }
+  ROS_ERROR_STREAM("Invalid parameter " << nh.resolveName(name));
+  return false;
+}
+
+bool loadScsConfig(ros::NodeHandle& pnh, radxa::ScsServoDriver::Config& config)
+{
+  ros::NodeHandle nh(pnh, "scs");
+  if (!loadParam(nh, "device", config.device) || !loadParam(nh, "baud_rate", config.baud_rate) ||
+      !loadParam(nh, "ids", config.ids) ||
+      !loadParam(nh, "counts_per_degree", config.counts_per_degree) ||
+      !loadParam(nh, "update_rate_hz", config.update_rate_hz) ||
+      !loadParam(nh, "response_timeout_ms", config.response_timeout_ms) ||
+      !loadParam(nh, "rx_echo", config.rx_echo)) {
+    return false;
+  }
+
+  using Calibration = radxa::ScsServoDriver::Calibration;
+  const std::pair<const char*, int Calibration::*> parameters[] = {
+      {"center_counts", &Calibration::center_count},
+      {"directions", &Calibration::direction},
+      {"min_counts", &Calibration::min_count},
+      {"max_counts", &Calibration::max_count},
+  };
+  for (const auto& parameter : parameters) {
+    if (!nh.hasParam(parameter.first)) {
+      continue;
+    }
+    std::vector<int> values;
+    if (!loadParam(nh, parameter.first, values)) {
+      return false;
+    }
+    if (values.size() != config.ids.size() || values.size() > config.calibration.size()) {
+      ROS_ERROR_STREAM(nh.resolveName(parameter.first) << " must have one value per SCS0002 ID");
+      return false;
+    }
+    for (std::size_t slot = 0; slot < values.size(); ++slot) {
+      config.calibration[slot].*parameter.second = values[slot];
+    }
+  }
+  return true;
+}
+
+bool loadBoardConfig(ros::NodeHandle& pnh, radxa::RadxaBoardConfig& config)
+{
   pnh.param("i2c_device", config.i2c_device, config.i2c_device);
 
   int imu_address = config.imu.address;
@@ -114,6 +162,13 @@ radxa::RadxaBoardConfig loadBoardConfig(ros::NodeHandle& pnh)
   pnh.param("require_all_dshot_channels", config.require_all_dshot_channels,
             config.require_all_dshot_channels);
 
+  if (!loadParam(pnh, "servo_backend", config.servo_backend)) {
+    return false;
+  }
+  if (config.servo_backend == "scs0002") {
+    return loadScsConfig(pnh, config.scs);
+  }
+
   std::vector<int> pwm_chips;
   std::vector<int> pwm_channels;
   if (pnh.getParam("pwm_chips", pwm_chips) && pwm_chips.size() == 4) {
@@ -129,14 +184,16 @@ radxa::RadxaBoardConfig loadBoardConfig(ros::NodeHandle& pnh)
   }
   pnh.param("pwm_frequency_hz", config.pwm_frequency_hz,
             config.pwm_frequency_hz);
-  return config;
+  pnh.param("pwm_angle_range", config.pwm_angle_range, config.pwm_angle_range);
+  loadArray(pnh, "pwm_initial_duty", config.pwm_initial_duty);
+  return true;
 }
 
 class RadxaFlightControllerNode
 {
 public:
-  RadxaFlightControllerNode()
-    : nh_(), pnh_("~"), board_(loadBoardConfig(pnh_))
+  explicit RadxaFlightControllerNode(radxa::RadxaBoardConfig config)
+    : nh_(), pnh_("~"), board_(std::move(config))
   {
   }
 
@@ -149,25 +206,19 @@ public:
     pnh_.param("imu_zero_sample_rate_hz", imu_zero_sample_rate_hz_, 500.0);
     pnh_.param("voltage_read_rate_hz", voltage_read_rate_hz_, 50.0);
     pnh_.param("voltage_filter_alpha", voltage_filter_alpha_, 0.01F);
-    pnh_.param("pwm_angle_range", pwm_angle_range_, 180.0F);
     pnh_.param("servo_state_rate_hz", servo_state_rate_hz_, 50.0);
-    loadArray(pnh_, "pwm_initial_duty", servo_duty_);
     voltage_filter_alpha_ = std::clamp(voltage_filter_alpha_, 0.0F, 1.0F);
-    if (pwm_angle_range_ <= 0.0F) {
-      ROS_FATAL("~pwm_angle_range must be positive");
-      return false;
-    }
     if (servo_state_rate_hz_ <= 0.0) {
       ROS_FATAL("~servo_state_rate_hz must be positive");
       return false;
     }
-    for (float& duty : servo_duty_) {
-      duty = std::clamp(duty, 0.0F, 1.0F);
-    }
-
     if (!board_.init()) {
       ROS_FATAL("failed to initialize Cubie A7Z hardware");
       return false;
+    }
+    const auto initial_states = board_.servoStates();
+    for (std::size_t slot = 0; slot < board_.servoCount(); ++slot) {
+      servo_targets_[slot] = {initial_states[slot].angle_deg, !board_.usesScsServos()};
     }
 
     if (imu_zero_on_startup_) {
@@ -196,6 +247,10 @@ public:
         &RadxaFlightControllerNode::servoControlCallback, this);
     servo_torque_sub_ = nh_.subscribe("extra_servo_torque_enable", 1,
         &RadxaFlightControllerNode::servoTorqueCallback, this);
+    if (board_.usesScsServos()) {
+      joint_torque_sub_ = nh_.subscribe("servo/torque_enable", 1,
+          &RadxaFlightControllerNode::jointTorqueCallback, this);
+    }
     servo_state_pub_ = nh_.advertise<spinal::ServoStates>("servo/states", 1);
 
     last_imu_success_ = ros::SteadyTime::now();
@@ -227,22 +282,16 @@ public:
       }
 
       updateBattery();
-      publishServoStates();
       controller_.update();
 
       const bool imu_healthy =
           (ros::SteadyTime::now() - last_imu_success_).toSec() <= imu_timeout_;
+      std::array<float, 4> outputs{};
       if (!imu_healthy) {
         ROS_ERROR_THROTTLE(1.0, "IMU timeout: forcing every DShot output low");
-        std::array<float, 8> outputs{};
-        fillServoOutputs(outputs);
-        if (!board_.setMotorOutputs(outputs.data(), outputs.size(), false)) {
-          ROS_ERROR_THROTTLE(1.0, "failed to hold PWM outputs during IMU timeout");
-        }
       } else {
-        std::array<float, 8> outputs{};
         bool controller_output_valid = true;
-        for (std::size_t i = 0; i < 4; ++i) {
+        for (std::size_t i = 0; i < outputs.size(); ++i) {
           outputs[i] = controller_.getAttController().getPwm(i);
           controller_output_valid =
               controller_output_valid && std::isfinite(outputs[i]);
@@ -254,12 +303,15 @@ public:
               "DShot stop is being sent",
               outputs[0], outputs[1], outputs[2], outputs[3]);
         }
-        fillServoOutputs(outputs);
-        if (!board_.setMotorOutputs(outputs.data(), outputs.size(),
-                                    controller_.isArmed() || pwm_test_active_)) {
-          ROS_ERROR_THROTTLE(1.0, "failed to update one or more motor outputs");
-        }
       }
+      const bool dshot_enabled = imu_healthy && (controller_.isArmed() || pwm_test_active_);
+      if (!board_.setMotorOutputs(outputs.data(), outputs.size(), dshot_enabled)) {
+        ROS_ERROR_THROTTLE(1.0, "failed to update one or more motor outputs");
+      }
+      if (!board_.setServoTargets(servo_targets_)) {
+        ROS_ERROR_THROTTLE(1.0, "failed to update one or more servo targets");
+      }
+      publishServoStates();
       rate.sleep();
     }
     board_.stopOutputs();
@@ -327,28 +379,42 @@ private:
     }
     for (std::size_t i = 0; i < message->index.size(); ++i) {
       const uint8_t index = message->index[i];
-      if (index < 4 || index > 7) {
+      if (index < 4 || static_cast<std::size_t>(index - 4) >= board_.servoCount()) {
         ROS_WARN_STREAM("extra_servo_cmd index " << static_cast<int>(index)
-                        << " is not a Radxa PWM port (expected 4..7)");
+                        << " has no configured Radxa servo");
         continue;
       }
-      const float angle = std::clamp(static_cast<float>(message->angles[i]),
-                                     0.0F, pwm_angle_range_);
-      servo_duty_[index - 4] = angle / pwm_angle_range_;
-      servo_enabled_[index - 4] = true;
+      const std::size_t slot = index - 4;
+      servo_targets_[slot].angle_deg = static_cast<float>(message->angles[i]);
+      // PWM retains its implicit enable. On the serial bus, an explicit torque command persists.
+      if (!board_.usesScsServos() || !explicit_torque_[slot]) {
+        servo_targets_[slot].enabled = true;
+      }
     }
   }
 
   void servoTorqueCallback(const spinal::ServoTorqueCmdConstPtr& message)
   {
-    if (message->index.size() != message->torque_enable.size()) {
-      ROS_ERROR("extra_servo_torque_enable index/enable sizes do not match");
+    setServoTorque(*message, 4);
+  }
+
+  void jointTorqueCallback(const spinal::ServoTorqueCmdConstPtr& message)
+  {
+    setServoTorque(*message, 1);
+  }
+
+  void setServoTorque(const spinal::ServoTorqueCmd& message, uint8_t first_index)
+  {
+    if (message.index.size() != message.torque_enable.size()) {
+      ROS_ERROR("servo torque command index/enable sizes do not match");
       return;
     }
-    for (std::size_t i = 0; i < message->index.size(); ++i) {
-      const uint8_t index = message->index[i];
-      if (index >= 4 && index <= 7) {
-        servo_enabled_[index - 4] = message->torque_enable[i] != 0;
+    for (std::size_t i = 0; i < message.index.size(); ++i) {
+      const uint8_t index = message.index[i];
+      if (index >= first_index && static_cast<std::size_t>(index - first_index) < board_.servoCount()) {
+        const std::size_t slot = index - first_index;
+        servo_targets_[slot].enabled = message.torque_enable[i] != 0;
+        explicit_torque_[slot] = true;
       }
     }
   }
@@ -362,36 +428,26 @@ private:
     next_servo_state_publish_ =
         now + ros::WallDuration(1.0 / servo_state_rate_hz_);
 
-    /*
-     * Ports 5..8 are ordinary PWM outputs and therefore have no position
-     * feedback. Report the last commanded angle as the estimated state so the
-     * existing spinal-compatible path
-     *
-     *   servo/states -> servo_bridge -> joint_states -> robot model
-     *
-     * remains active. Crobat's Servo.yaml uses servo IDs 1..4, while the
-     * Radxa output ports themselves are addressed as 4..7.
-     */
+    const auto states = board_.servoStates();
     spinal::ServoStates message;
     message.stamp = ros::Time::now();
-    message.servos.resize(servo_duty_.size());
-    for (std::size_t i = 0; i < servo_duty_.size(); ++i) {
-      spinal::ServoState& state = message.servos[i];
-      state.index = static_cast<uint8_t>(i + 1);
-      state.angle = static_cast<int16_t>(
-          std::lround(std::clamp(servo_duty_[i], 0.0F, 1.0F) *
-                      pwm_angle_range_));
-      state.temp = 0;
-      state.load = 0;
-      state.error = 0;
+    for (std::size_t slot = 0; slot < board_.servoCount(); ++slot) {
+      if (!states[slot].valid) {
+        ROS_WARN_THROTTLE(1.0, "SCS0002 servo position feedback timed out");
+        continue;
+      }
+      // ServoBridge expects joint IDs 1..4, independent of the UART IDs or PWM ports.
+      spinal::ServoState state;
+      state.index = static_cast<uint8_t>(slot + 1);
+      const float angle = std::clamp(states[slot].angle_deg,
+          static_cast<float>(std::numeric_limits<int16_t>::min()),
+          static_cast<float>(std::numeric_limits<int16_t>::max()));
+      state.angle = static_cast<int16_t>(std::lround(angle));
+      state.error = states[slot].error;
+      message.servos.push_back(state);
     }
-    servo_state_pub_.publish(message);
-  }
-
-  void fillServoOutputs(std::array<float, 8>& outputs) const
-  {
-    for (std::size_t i = 0; i < servo_duty_.size(); ++i) {
-      outputs[i + 4] = servo_enabled_[i] ? servo_duty_[i] : 0.0F;
+    if (!message.servos.empty()) {
+      servo_state_pub_.publish(message);
     }
   }
 
@@ -407,6 +463,7 @@ private:
   ros::Subscriber pwm_test_sub_;
   ros::Subscriber servo_control_sub_;
   ros::Subscriber servo_torque_sub_;
+  ros::Subscriber joint_torque_sub_;
 
   double control_rate_hz_{500.0};
   double imu_timeout_{0.1};
@@ -416,12 +473,11 @@ private:
   double voltage_read_rate_hz_{50.0};
   float voltage_filter_alpha_{0.01F};
   float filtered_voltage_{0.0F};
-  float pwm_angle_range_{180.0F};
   double servo_state_rate_hz_{50.0};
   bool voltage_valid_{false};
   bool pwm_test_active_{false};
-  std::array<float, 4> servo_duty_{{0.5F, 0.5F, 0.5F, 0.5F}};
-  std::array<bool, 4> servo_enabled_{{true, true, true, true}};
+  radxa::ServoTargets servo_targets_{};
+  std::array<bool, radxa::kServoCount> explicit_torque_{};
   ros::SteadyTime last_imu_success_;
   ros::SteadyTime next_voltage_read_;
   ros::SteadyTime next_servo_state_publish_;
@@ -439,7 +495,12 @@ int main(int argc, char** argv)
     return 1;
   }
   ros::init(argc, argv, "radxa_flight_controller");
-  RadxaFlightControllerNode node;
+  ros::NodeHandle pnh("~");
+  radxa::RadxaBoardConfig config;
+  if (!loadBoardConfig(pnh, config)) {
+    return 1;
+  }
+  RadxaFlightControllerNode node(std::move(config));
   if (!node.init()) {
     return 1;
   }

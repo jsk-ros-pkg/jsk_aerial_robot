@@ -12,6 +12,7 @@ Implemented interfaces:
 - output 1–4: DShot300 encoded as packed 1.6 MHz SPI waveforms;
 - output 5–8: conventional Linux PWM; Crobat `extra_servo_cmd` indices 4–7
   retain spinal's angle/180 duty conversion;
+- optional SCS0002 gimbal servos over a shared half-duplex UART bus;
 - ICM-20948 over I2C: accel/gyro, optional AK09916 magnetometer, SI-unit
   conversion, calibration parameters, and the existing complementary attitude
   estimator;
@@ -24,17 +25,11 @@ The native ROS attitude controller is maintained in the Radxa package. Its
 control equations and topic protocol preserve the proven Spinal behavior, but
 the source and build target are independent. The filtered ADS1015 measurement
 is injected into its thrust-to-PWM voltage compensation. Crobat's
-`gimbals_ctrl` command is converted
-by `servo_bridge` to `extra_servo_cmd`, then drives PWM ports 5–8 independently
-of the DShot arm state. `gimbal_calc_in_fc` is configured in Crobat's
-real-machine `FlightControl.yaml` and applies equally to the Radxa and Spinal
-backends. Its default value is `false`, so the host controller computes motor
-thrusts and tilt angles and sends the resulting commands to either backend.
-
-Because ordinary PWM provides no position feedback, the Radxa node publishes
-the last commanded servo angles on `servo/states` (50 Hz by default). This is a
-commanded-state estimate, not a measured angle. It keeps the existing
-`servo_bridge`/`joint_states` robot-model update path compatible with spinal.
+real-machine `FlightControl.yaml` sets `gimbal_calc_in_fc` to `true`, so the
+flight controller computes the tilt angles and publishes `gimbals_ctrl`.
+`servo_bridge` converts the commands to `extra_servo_cmd` for the selected
+servo backend. The Radxa node publishes estimated angles for PWM and measured
+angles for SCS0002 on `servo/states` (50 Hz by default).
 
 ## Crobat backend and URDF selection
 
@@ -77,6 +72,28 @@ base and battery masses. Gazebo has a separate entry point and is selected only
 when `simulation:=true`. `flight_controller_backend:=...` remains available as
 a compatibility override, and either hardware model path can be replaced with
 `serial_robot_model:=...` or `radxa_robot_model:=...`.
+
+## Selecting SCS0002 servos
+
+Copy `config/cubie_a7z.yaml` to a hardware-specific config file and set
+`servo_backend: scs0002`. Set `scs.device` to the host UART device and list
+the bus IDs in gimbal order under `scs.ids`. The first ID corresponds to
+`extra_servo_cmd` index 4. Set the center, direction and count limits from the
+mounted servos. A Crobat command of 90 degrees uses the configured center.
+
+Use a TTL converter with automatic direction control and enable `scs.rx_echo`
+if the converter returns transmitted bytes on RX. After configuring the UART
+overlay, pass the config file path as it appears inside the ROS container.
+
+```bash
+roslaunch crobat bringup.launch backend:=radxa radxa_config:=/path/to/cubie_a7z_scs.yaml
+```
+
+SCS0002 starts with torque off. The first position command enables the servo.
+After an explicit torque command, its setting takes precedence until the next
+torque command. `crobat bridge.launch` can use `extra_servo_torque_enable` with
+indices 4–7. With `servo_bridge` running, `gimbals/torque_enable` uses the
+configured joint IDs through `servo/torque_enable`.
 
 ## Hardware constraints
 
