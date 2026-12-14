@@ -61,6 +61,7 @@
 
 /* util */
 #include <string>
+#include <deque>
 #include <boost/algorithm/clamp.hpp>
 
 using namespace std;
@@ -233,6 +234,22 @@ protected:
   map<string, ros::ServiceServer> servo_enable_srvs_;
   map<string, ros::Publisher> servo_enable_pubs_;
   map<string, vector<ros::Publisher> > servo_target_pos_sim_pubs_; // TODO: should be actionlib, trajectory controller
+
+  /* simulation only: emulate the response of the real servo (dead time + first order lag) for real2sim */
+  struct SimServoDelay
+  {
+    double delay = 0;         // dead time [sec]
+    double time_const = 0;    // time constant of the first order lag [sec]
+    bool initialized = false;
+    double output = 0;        // command sent to the gazebo controller
+    ros::Time last_stamp;
+    std::deque<std::pair<ros::Time, double> > buffer;
+    bool enabled() const { return delay > 0 || time_const > 0; }
+  };
+  map<string, vector<SimServoDelay> > sim_servo_delays_;
+  ros::Timer sim_servo_delay_timer_;
+  void publishSimServoTarget(const string& group_name, int index, double target);
+  void simServoDelayTimerCallback(const ros::TimerEvent& e);
 
   map<string, ServoGroupHandler> servos_handler_;
   double moving_check_rate_;

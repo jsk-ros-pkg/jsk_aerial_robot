@@ -165,6 +165,19 @@ ServoBridge::ServoBridge(ros::NodeHandle nh, ros::NodeHandle nhp): nh_(nh),nhp_(
                       continue;
                     }
 
+                  /* optional: dead time and first order lag to emulate the real servo response (real2sim) */
+                  SimServoDelay sim_delay;
+                  for(auto key : {std::make_pair(string("delay"), &sim_delay.delay), std::make_pair(string("time_constant"), &sim_delay.time_const)})
+                    {
+                      if(servo_params.second.hasMember("simulation") && servo_params.second["simulation"].hasMember(key.first))
+                        *key.second = static_cast<double>(servo_params.second["simulation"][key.first]);
+                      else if(servo_group_params.second.hasMember("simulation") && servo_group_params.second["simulation"].hasMember(key.first))
+                        *key.second = static_cast<double>(servo_group_params.second["simulation"][key.first]);
+                    }
+                  if(sim_delay.enabled())
+                    ROS_INFO("%s: emulate servo response in simulation, delay: %f [s], time constant: %f [s]", string(servo_params.second["name"]).c_str(), sim_delay.delay, sim_delay.time_const);
+                  sim_servo_delays_[servo_group_params.first].push_back(sim_delay);
+
                   vector<string> parameter_names = {"type", "pid", "init_value"};
                   for(auto parameter_name : parameter_names)
                     {
@@ -222,6 +235,70 @@ ServoBridge::ServoBridge(ros::NodeHandle nh, ros::NodeHandle nhp): nh_(nh),nhp_(
     }
 
   if(!simulation_mode_) servo_states_pub_ = nh_.advertise<sensor_msgs::JointState>("joint_states", 1);
+
+  if(simulation_mode_)
+    {
+      double sim_servo_delay_rate;
+      nh_controller.param("simulation_delay_rate", sim_servo_delay_rate, 500.0);
+      bool any_delay = false;
+      for(const auto& group : sim_servo_delays_)
+        for(const auto& d : group.second) any_delay |= d.enabled();
+      if(any_delay)
+        sim_servo_delay_timer_ = nh_.createTimer(ros::Duration(1.0 / sim_servo_delay_rate), &ServoBridge::simServoDelayTimerCallback, this);
+    }
+}
+
+void ServoBridge::publishSimServoTarget(const string& group_name, int index, double target)
+{
+  SimServoDelay& d = sim_servo_delays_[group_name].at(index);
+  if(!d.enabled())
+    {
+      std_msgs::Float64 msg;
+      msg.data = target;
+      servo_target_pos_sim_pubs_[group_name].at(index).publish(msg);
+      return;
+    }
+  d.buffer.push_back(std::make_pair(ros::Time::now(), target));
+}
+
+void ServoBridge::simServoDelayTimerCallback(const ros::TimerEvent& e)
+{
+  ros::Time now = ros::Time::now();
+  for(auto& group : sim_servo_delays_)
+    {
+      for(int i = 0; i < (int)group.second.size(); i++)
+        {
+          SimServoDelay& d = group.second.at(i);
+          if(!d.enabled() || d.buffer.empty()) continue;
+
+          /* dead time: take the latest command which is older than the delay */
+          /* the front element is kept as the holding value until the next command becomes valid */
+          while(d.buffer.size() >= 2 && (now - d.buffer.at(1).first).toSec() >= d.delay)
+            d.buffer.pop_front();
+          if((now - d.buffer.front().first).toSec() < d.delay) continue;
+          double delayed_target = d.buffer.front().second;
+
+          /* first order lag */
+          if(!d.initialized)
+            {
+              d.output = delayed_target;
+              d.initialized = true;
+            }
+          else if(d.time_const > 0)
+            {
+              double dt = (now - d.last_stamp).toSec();
+              if(dt <= 0) continue;
+              d.output += (1.0 - exp(-dt / d.time_const)) * (delayed_target - d.output);
+            }
+          else
+            d.output = delayed_target;
+          d.last_stamp = now;
+
+          std_msgs::Float64 msg;
+          msg.data = d.output;
+          servo_target_pos_sim_pubs_[group.first].at(i).publish(msg);
+        }
+    }
 }
 
 void ServoBridge::servoStatesCallback(const spinal::ServoStatesConstPtr& state_msg, const string& servo_group_name)
@@ -344,9 +421,7 @@ void ServoBridge::servoCtrlCallback(const sensor_msgs::JointStateConstPtr& servo
 
           if(simulation_mode_)
             {
-              std_msgs::Float64 msg;
-              msg.data = servo_ctrl_msg->position[i];
-              servo_target_pos_sim_pubs_[servo_group_name].at(distance(servos_handler_[servo_group_name].begin(), servo_handler)).publish(msg);
+              publishSimServoTarget(servo_group_name, distance(servos_handler_[servo_group_name].begin(), servo_handler), servo_ctrl_msg->position[i]);
             }
         }
     }
@@ -379,9 +454,7 @@ void ServoBridge::servoCtrlCallback(const sensor_msgs::JointStateConstPtr& servo
 
           if(simulation_mode_)
             {
-              std_msgs::Float64 msg;
-              msg.data = servo_ctrl_msg->position[i];
-              servo_target_pos_sim_pubs_[servo_group_name].at(i).publish(msg);
+              publishSimServoTarget(servo_group_name, i, servo_ctrl_msg->position[i]);
             }
         }
     }
