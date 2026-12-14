@@ -1,4 +1,6 @@
 #include <dragon/control/full_vectoring_control.h>
+#include <cmath>
+#include <limits>
 
 using namespace aerial_robot_model;
 using namespace aerial_robot_control;
@@ -1096,7 +1098,8 @@ void DragonFullVectoringController::controlCore()
           auto t_min_list = dragon_robot_model_->calcFeasibleControlTDists(roll_locked_gimbal, locked_angles, motor_num_,
                                                                            rotors_origin_from_cog, links_rotation_from_cog,
                                                                            aerial_robot_model::kdlToEigen(cog_desire_orientation));
-          double t_min_min = t_min_list.minCoeff();
+          const double t_min_min = t_min_list.allFinite() ? t_min_list.minCoeff() :
+              std::numeric_limits<double>::quiet_NaN();
 
           if(control_verbose_)
             {
@@ -1117,7 +1120,9 @@ void DragonFullVectoringController::controlCore()
           // smooth changeing
           // 1. low_fctmin_cnt_ and normal_fctmin_cnt_ to avoid chattering near the boundary
           // 2. smooth_change_ for small change of gimbal roll angles
-          if (t_min_min < fctmin_thresh_)
+          if (!std::isfinite(t_min_min))
+            ROS_WARN_THROTTLE(1.0, "Invalid torque margin; skipping margin status update");
+          else if (t_min_min < fctmin_thresh_)
             {
               if(!low_fctmin_) low_fctmin_cnt_++;
 
@@ -1169,8 +1174,9 @@ void DragonFullVectoringController::controlCore()
                     }
                 }
 
-              double angle_diff = target_gimbal_angles_.at(2 * pivot_id) - prev_target_gimbal_angles_.at(2 * pivot_id); // this is adaptable for external wrench
-              int direction = angle_diff / fabs(angle_diff);
+              const double angle_diff = prev_target_gimbal_angles_.empty() ? 0.0 :
+                  target_gimbal_angles_.at(2 * pivot_id) - prev_target_gimbal_angles_.at(2 * pivot_id);
+              const int direction = std::isfinite(angle_diff) ? (angle_diff > 0.0) - (angle_diff < 0.0) : 0;
               locked_angles.at(pivot_id) = target_gimbal_angles_.at(2 * pivot_id) - direction * gimbal_roll_offset_;
               locked_angles.at(pivot_id+1) = target_gimbal_angles_.at(2 * (pivot_id+1)) - (-direction) * gimbal_roll_offset_; // neighoubring gimbal has opposite titling direction
 

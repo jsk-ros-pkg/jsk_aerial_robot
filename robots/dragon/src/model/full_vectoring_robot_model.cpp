@@ -34,6 +34,9 @@
  *********************************************************************/
 
 #include <dragon/model/full_vectoring_robot_model.h>
+#include <Eigen/LU>
+#include <cmath>
+#include <limits>
 #include <sstream>
 
 
@@ -828,8 +831,16 @@ Eigen::VectorXd FullVectoringRobotModel::calcFeasibleControlTDists(const std::ve
         }
     }
 
-  Eigen::VectorXd t_min(v.size() * (v.size() - 1) / 2); // t_min_ij; i in [0, v.size()], i > j
+  // A line or plane has zero 3-D torque radius. Callers take minCoeff().
+  if (v.size() < 2) return Eigen::VectorXd::Zero(1);
+  Eigen::VectorXd t_min(v.size() * (v.size() - 1) / 2);
+  Eigen::Matrix3Xd generators(3, v.size());
+  for (std::size_t i = 0; i < v.size(); ++i) generators.col(i) = v.at(i);
+  if (!generators.allFinite())
+    return Eigen::VectorXd::Constant(t_min.size(), std::numeric_limits<double>::quiet_NaN());
+  if (generators.fullPivLu().rank() < 3) return Eigen::VectorXd::Zero(t_min.size());
 
+  bool has_plane = false;
   int t_min_index = 0;
 
   for (int i = 0; i < v.size(); ++i)
@@ -845,6 +856,7 @@ Eigen::VectorXd FullVectoringRobotModel::calcFeasibleControlTDists(const std::ve
             }
           else
             {
+              has_plane = true;
               for (int k = 0; k < v.size(); ++k)
                 {
 
@@ -859,6 +871,7 @@ Eigen::VectorXd FullVectoringRobotModel::calcFeasibleControlTDists(const std::ve
         }
     }
 
+  if (!has_plane) t_min.setZero();  // No valid pair: do not report the 1e6 placeholder.
   return t_min;
 }
 
@@ -924,11 +937,22 @@ there is a diffiretial chain about the roll angle. But we here approximate it to
   nl_solver.set_upper_bounds(ub);
 
   /* normalized the weight */
-  min_force_normalized_weight_ = min_force_weight_ / rotor_num;
   Eigen::Matrix3d cog_desire_rot =  getCogDesireOrientation<Eigen::Matrix3d>();
-  double max_min_torque = calcFeasibleControlTDists(std::vector<int>(rotor_num, 0), std::vector<double>(), rotor_num, rotor_pos, link_rot, cog_desire_rot).minCoeff();
+  const auto reference = calcFeasibleControlTDists(std::vector<int>(rotor_num, 0), {}, rotor_num, rotor_pos, link_rot, cog_desire_rot);
+  const double max_min_torque = reference.allFinite() ? reference.minCoeff() : std::numeric_limits<double>::quiet_NaN();
   ROS_DEBUG_STREAM_NAMED("robot_model", "max_min_torque: " << max_min_torque);
 
+  if (!std::isfinite(max_min_torque) || max_min_torque <= 0.0)
+    {
+      ROS_WARN_THROTTLE(1.0, "Invalid reference torque margin; keeping nominal gimbal rolls");
+      const auto nominal = getGimbalNominalAngles();
+      int index = 0;
+      for (int i = 0; i < rotor_num; ++i)
+        if (roll_locked_gimbal.at(i)) opt_locked_angles.at(index++) = nominal.at(2 * i);
+      return opt_locked_angles;
+    }
+
+  min_force_normalized_weight_ = min_force_weight_ / rotor_num;
   min_torque_normalized_weight_ = min_torque_weight_ / max_min_torque;
 
   double max_min_control_wrench;
