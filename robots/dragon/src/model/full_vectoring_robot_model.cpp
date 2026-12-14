@@ -34,6 +34,9 @@
  *********************************************************************/
 
 #include <dragon/model/full_vectoring_robot_model.h>
+#include <Eigen/LU>
+#include <cmath>
+#include <limits>
 #include <sstream>
 
 
@@ -828,8 +831,16 @@ Eigen::VectorXd FullVectoringRobotModel::calcFeasibleControlTDists(const std::ve
         }
     }
 
-  Eigen::VectorXd t_min(v.size() * (v.size() - 1) / 2); // t_min_ij; i in [0, v.size()], i > j
+  // A line or plane has zero 3-D torque radius. Callers take minCoeff().
+  if (v.size() < 2) return Eigen::VectorXd::Zero(1);
+  Eigen::VectorXd t_min(v.size() * (v.size() - 1) / 2);
+  Eigen::Matrix3Xd generators(3, v.size());
+  for (std::size_t i = 0; i < v.size(); ++i) generators.col(i) = v.at(i);
+  if (!generators.allFinite())
+    return Eigen::VectorXd::Constant(t_min.size(), std::numeric_limits<double>::quiet_NaN());
+  if (generators.fullPivLu().rank() < 3) return Eigen::VectorXd::Zero(t_min.size());
 
+  bool has_plane = false;
   int t_min_index = 0;
 
   for (int i = 0; i < v.size(); ++i)
@@ -845,6 +856,7 @@ Eigen::VectorXd FullVectoringRobotModel::calcFeasibleControlTDists(const std::ve
             }
           else
             {
+              has_plane = true;
               for (int k = 0; k < v.size(); ++k)
                 {
 
@@ -859,6 +871,7 @@ Eigen::VectorXd FullVectoringRobotModel::calcFeasibleControlTDists(const std::ve
         }
     }
 
+  if (!has_plane) t_min.setZero();  // No valid pair: do not report the 1e6 placeholder.
   return t_min;
 }
 
