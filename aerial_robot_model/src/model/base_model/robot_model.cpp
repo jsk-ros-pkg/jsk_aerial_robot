@@ -1,5 +1,9 @@
 #include <aerial_robot_model/model/aerial_robot_model.h>
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
 namespace aerial_robot_model {
 
   RobotModel::RobotModel(bool init_with_rosparam, bool verbose, bool fixed_model, double fc_f_min_thre, double fc_t_min_thre, double epsilon):
@@ -99,8 +103,12 @@ namespace aerial_robot_model {
 
   void RobotModel::stabilityInit()
   {
-    fc_f_dists_.resize(rotor_num_ * (rotor_num_ - 1));
-    fc_t_dists_.resize(rotor_num_ * (rotor_num_ - 1));
+    // Dragon::FullVectoringRobotModel uses separate metrics and never evaluates these base margins.
+    const double unevaluated = std::numeric_limits<double>::quiet_NaN();
+    fc_f_dists_.setConstant(rotor_num_ * (rotor_num_ - 1), unevaluated);
+    fc_t_dists_.setConstant(rotor_num_ * (rotor_num_ - 1), unevaluated);
+    fc_f_min_ = unevaluated;
+    fc_t_min_ = unevaluated;
   }
 
   void RobotModel::staticsInit()
@@ -131,7 +139,7 @@ namespace aerial_robot_model {
       }
 
     q_mat_.resize(6, rotor_num_);
-    static_thrust_.resize(rotor_num_);
+    static_thrust_.setConstant(rotor_num_, std::numeric_limits<double>::quiet_NaN());
     thrust_wrench_units_.resize(rotor_num_);
     thrust_wrench_allocations_.resize(rotor_num_);
   }
@@ -492,6 +500,17 @@ namespace aerial_robot_model {
 
   bool RobotModel::stabilityCheck(bool verbose)
   {
+    if (!std::isfinite(fc_f_min_) || !std::isfinite(fc_t_min_))
+      {
+        if (verbose) ROS_ERROR("Invalid or unevaluated control margins: F=%g, T=%g", fc_f_min_, fc_t_min_);
+        return false;
+      }
+    if (static_thrust_.size() == 0 || static_thrust_.size() != rotor_num_ || !static_thrust_.allFinite())
+      {
+        if (verbose) ROS_ERROR("Invalid static thrust: expected %d finite values", rotor_num_);
+        return false;
+      }
+
     if(fc_f_min_ < fc_f_min_thre_)
       {
         if(verbose)
@@ -547,6 +566,12 @@ namespace aerial_robot_model {
     const auto& u = getRotorsNormalFromCog<Eigen::Vector3d>();
     Eigen::Vector3d gravity_force = getMass() * gravity_3d_;
 
+    if (rotor_num < 2 || !std::isfinite(thrust_max) || !gravity_force.allFinite() ||
+        std::any_of(u.begin(), u.end(), [](const Eigen::Vector3d& axis) { return !axis.allFinite(); })) {
+      fc_f_min_ = std::numeric_limits<double>::quiet_NaN();
+      fc_f_dists_.setConstant(fc_f_min_);
+      return;
+    }
     int index = 0;
     for (int i = 0; i < rotor_num; ++i) {
       const Eigen::Vector3d& u_i = u.at(i);
@@ -581,6 +606,12 @@ namespace aerial_robot_model {
     const double thrust_max = getThrustUpperLimit();
 
     const auto v = calcV();
+    if (rotor_num < 2 || !std::isfinite(thrust_max) ||
+        std::any_of(v.begin(), v.end(), [](const Eigen::Vector3d& axis) { return !axis.allFinite(); })) {
+      fc_t_min_ = std::numeric_limits<double>::quiet_NaN();
+      fc_t_dists_.setConstant(fc_t_min_);
+      return;
+    }
     int index = 0;
 
     for (int i = 0; i < rotor_num; ++i) {
