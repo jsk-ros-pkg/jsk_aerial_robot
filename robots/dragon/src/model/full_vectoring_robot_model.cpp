@@ -937,11 +937,22 @@ there is a diffiretial chain about the roll angle. But we here approximate it to
   nl_solver.set_upper_bounds(ub);
 
   /* normalized the weight */
-  min_force_normalized_weight_ = min_force_weight_ / rotor_num;
   Eigen::Matrix3d cog_desire_rot =  getCogDesireOrientation<Eigen::Matrix3d>();
-  double max_min_torque = calcFeasibleControlTDists(std::vector<int>(rotor_num, 0), std::vector<double>(), rotor_num, rotor_pos, link_rot, cog_desire_rot).minCoeff();
+  const auto reference = calcFeasibleControlTDists(std::vector<int>(rotor_num, 0), {}, rotor_num, rotor_pos, link_rot, cog_desire_rot);
+  const double max_min_torque = reference.allFinite() ? reference.minCoeff() : std::numeric_limits<double>::quiet_NaN();
   ROS_DEBUG_STREAM_NAMED("robot_model", "max_min_torque: " << max_min_torque);
 
+  if (!std::isfinite(max_min_torque) || max_min_torque <= 0.0)
+    {
+      ROS_WARN_THROTTLE(1.0, "Invalid reference torque margin; keeping nominal gimbal rolls");
+      const auto nominal = getGimbalNominalAngles();
+      int index = 0;
+      for (int i = 0; i < rotor_num; ++i)
+        if (roll_locked_gimbal.at(i)) opt_locked_angles.at(index++) = nominal.at(2 * i);
+      return opt_locked_angles;
+    }
+
+  min_force_normalized_weight_ = min_force_weight_ / rotor_num;
   min_torque_normalized_weight_ = min_torque_weight_ / max_min_torque;
 
   double max_min_control_wrench;
