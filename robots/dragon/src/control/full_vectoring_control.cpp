@@ -1174,8 +1174,9 @@ void DragonFullVectoringController::controlCore()
                     }
                 }
 
-              double angle_diff = target_gimbal_angles_.at(2 * pivot_id) - prev_target_gimbal_angles_.at(2 * pivot_id); // this is adaptable for external wrench
-              int direction = angle_diff / fabs(angle_diff);
+              const double angle_diff = prev_target_gimbal_angles_.empty() ? 0.0 :
+                  target_gimbal_angles_.at(2 * pivot_id) - prev_target_gimbal_angles_.at(2 * pivot_id);
+              const int direction = std::isfinite(angle_diff) ? (angle_diff > 0.0) - (angle_diff < 0.0) : 0;
               locked_angles.at(pivot_id) = target_gimbal_angles_.at(2 * pivot_id) - direction * gimbal_roll_offset_;
               locked_angles.at(pivot_id+1) = target_gimbal_angles_.at(2 * (pivot_id+1)) - (-direction) * gimbal_roll_offset_; // neighoubring gimbal has opposite titling direction
 
