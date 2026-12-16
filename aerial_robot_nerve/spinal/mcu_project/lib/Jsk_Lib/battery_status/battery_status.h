@@ -40,16 +40,21 @@ public:
   {
     nh_ = nh;
     nh_->advertise(voltage_status_pub_);
+#if INA228_BATTERY_FLAG
+    is_adc_measure_ = false;
+#else
     nh_->subscribe(adc_scale_sub_);
     hadc_ = hadc;
-
-    voltage_ = -1;
     is_adc_measure_ = is_adc_measure;
+#endif
+    voltage_ = -1;
     ros_pub_last_time_ = HAL_GetTick();
 
+    // Keep the calibration slot in the same flash position for every source.
     FlashMemory::addValue(&adc_scale_, sizeof(float));
-
+#if !INA228_BATTERY_FLAG
     HAL_ADC_Start(hadc_);
+#endif
   }
 
   void adcScaleCallback(const std_msgs::Float32& cmd_msg)
@@ -63,6 +68,17 @@ public:
 
   void update(float voltage = -1)
   {
+#if INA228_BATTERY_FLAG
+    // INA228 reports volts directly. Ignore residual millivolts on an unpowered bus.
+    if (!(voltage >= 1.0f))
+      {
+        voltage_ = -1;
+        return;
+      }
+    const uint32_t now = HAL_GetTick();
+    if (now - last_sample_ms_ > SAMPLE_TIMEOUT_MS) voltage_ = -1;
+    if (voltage_ > 0 && now - last_sample_ms_ < VOLTAGE_CHECK_INTERVAL) return;
+#else
     if (voltage == -1) //no new data
       {
         if (!is_adc_measure_)
@@ -78,12 +94,17 @@ public:
       {
         voltage = TELE_VOLTAGE_SCALE * voltage;
       }
+#endif
 
     if(voltage_ < 0) voltage_ = voltage;
 
     /* filtering */
     if(voltage  > 0) voltage_ = 0.99 * voltage_  + 0.01 * voltage;
 
+#if INA228_BATTERY_FLAG
+    last_sample_ms_ = now;
+    if (!nh_->connected() || FlashMemory::isLock()) return;
+#endif
     if(HAL_GetTick() - ros_pub_last_time_ > ROS_PUB_INTERVAL)
       {
         ros_pub_last_time_ = HAL_GetTick();
@@ -98,6 +119,13 @@ public:
 
   bool is_adc_measure_;
 
+#if INA228_BATTERY_FLAG
+  bool hasFreshVoltage() const
+  {
+    return voltage_ > 0 && HAL_GetTick() - last_sample_ms_ <= SAMPLE_TIMEOUT_MS;
+  }
+#endif
+
   inline float getVoltage() {return voltage_;}
 
 private:
@@ -109,6 +137,10 @@ private:
   float voltage_;
 
   uint32_t ros_pub_last_time_;
+#if INA228_BATTERY_FLAG
+  static constexpr uint32_t SAMPLE_TIMEOUT_MS = 2 * ROS_PUB_INTERVAL;
+  uint32_t last_sample_ms_ = 0;
+#endif
 };
 
 #endif

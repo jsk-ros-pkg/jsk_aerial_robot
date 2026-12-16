@@ -27,6 +27,7 @@ public:
             GPIO_TypeDef* led_port, uint16_t led_pin);
 
   enum{INTERNAL_MAG = 0, LIS3MDL = 1, HMC58X3 = 2,};
+  bool usesExternalMag() const { return mag_id_ != INTERNAL_MAG; }
 
 protected:
   static  uint8_t adc_[SENSOR_DATA_LENGTH];

@@ -43,6 +43,9 @@
 #include "sensors/encoder/mag_encoder.h"
 
 #include "battery_status/battery_status.h"
+#if INA228_FLAG
+#include "sensors/power_monitor/power_monitor.h"
+#endif
 
 #include "servo/servo.h"
 
@@ -123,6 +126,11 @@ ICM20948 imu_;
 Baro baro_;
 GPS gps_;
 BatteryStatus battery_status_;
+#if INA228_FLAG
+static_assert(INA228_I2C_ADDRESS >= 0x40 && INA228_I2C_ADDRESS <= 0x4F, "Invalid INA228 address");
+static_assert(INA228_SHUNT_RESISTANCE > 0, "INA228 shunt resistance must be positive");
+static INA228 ina228_(&hi2c3, INA228_I2C_ADDRESS, INA228_SHUNT_RESISTANCE);
+#endif
 
 /* servo instance */
 DirectServo servo_;
@@ -274,6 +282,15 @@ int main(void)
   estimator_.init(&imu_, &baro_, &gps_, &nh_);  // imu + baro + gps => att + alt + pos(xy)
 #endif
 
+#if INA228_FLAG
+  INA228* monitor = imu_.usesExternalMag() ? nullptr : &ina228_;
+#if INA228_BATTERY_FLAG
+  PowerMonitor::init(&nh_, monitor, [](float voltage) { battery_status_.update(voltage); });
+#else
+  PowerMonitor::init(&nh_, monitor);
+#endif
+#endif
+
   FlashMemory::read(); //IMU calib data (including IMU in neurons)
 
   DirectServo* servoptr = nullptr;
@@ -349,9 +366,11 @@ int main(void)
   osThreadDef(rosPublish, rosPublishTask, osPriorityBelowNormal, 0, 128);
   rosPublishHandle = osThreadCreate(osThread(rosPublish), NULL);
 
+#if !INA228_BATTERY_FLAG
   /* definition and creation of voltage */
   osThreadDef(voltage, voltageTask, osPriorityLow, 0, 256);
   voltageHandle = osThreadCreate(osThread(voltage), NULL);
+#endif
 
   /* definition and creation of canRx */
   osThreadDef(canRx, canRxTask, osPriorityRealtime, 0, 256);
@@ -363,6 +382,10 @@ int main(void)
 
   /* USER CODE BEGIN RTOS_THREADS */
   /* add threads, ... */
+#if INA228_FLAG
+  osThreadDef(powerMonitor, PowerMonitor::powerMonitorTask, osPriorityIdle, 0, 256);
+  osThreadCreate(osThread(powerMonitor), NULL);
+#endif
   /* USER CODE END RTOS_THREADS */
 
   /* Start scheduler */

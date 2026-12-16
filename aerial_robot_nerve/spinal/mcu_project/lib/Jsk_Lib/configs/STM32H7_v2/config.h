@@ -43,6 +43,14 @@
 #define BARO_FLAG 1
 //2.1.3 GPS Sensor
 #define GPS_FLAG 0
+// Optional INA228 on I2C3. An external magnetometer takes precedence.
+#define INA228_FLAG 0
+#define INA228_BATTERY_FLAG 0 // Use this monitor as the sole battery voltage source
+#if INA228_BATTERY_FLAG && !INA228_FLAG
+#error "INA228 battery monitoring requires INA228_FLAG"
+#endif
+#define INA228_I2C_ADDRESS 0x45 // 7-bit
+#define INA228_SHUNT_RESISTANCE 0.0002f // ohms (Matek I2C-INA-BM)
 //2.1.3 Direct Servo Control
 #define DYNAMIXEL 1
 #define KONDO 0

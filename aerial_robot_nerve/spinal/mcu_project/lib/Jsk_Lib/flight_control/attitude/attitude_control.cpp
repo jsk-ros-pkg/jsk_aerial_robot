@@ -242,9 +242,11 @@ void AttitudeController::pwmsControl(void)
               esc_telem_msg_.esc_telemetry_4 = dshot_->esc_reader_.esc_msg_4_;
               esc_telem_pub_.publish(&esc_telem_msg_);
 
+#if !INA228_BATTERY_FLAG
               float voltage_ave = (float)(dshot_->esc_reader_.esc_msg_1_.voltage + dshot_->esc_reader_.esc_msg_2_.voltage +
                                           dshot_->esc_reader_.esc_msg_3_.voltage + dshot_->esc_reader_.esc_msg_4_.voltage) / 400.0;
               bat_->update(voltage_ave);
+#endif
 
               dshot_->esc_reader_.is_update_all_msg_ = false;
             }
@@ -922,7 +924,12 @@ void AttitudeController::pwmConversion()
   if(motor_info_.size() == 0) return;
 
   /* update the factor regarding the robot voltage */
-  if(HAL_GetTick() - voltage_update_last_time_ > 500) //[500ms = 0.5s]
+  bool update_voltage = HAL_GetTick() - voltage_update_last_time_ > 500;
+#if INA228_BATTERY_FLAG && !defined(SIMULATION)
+  // Keep the initial or last computed factor while the monitor is unavailable.
+  update_voltage = update_voltage && bat_->hasFreshVoltage();
+#endif
+  if (update_voltage)
     {
 #ifdef SIMULATION
       float voltage = sim_voltage_;
