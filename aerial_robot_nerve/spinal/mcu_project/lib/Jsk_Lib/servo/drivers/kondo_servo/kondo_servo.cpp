@@ -106,7 +106,7 @@ void KondoServo::update()
 
   if(servo_[read_servo_index_].torque_enable_)
     {
-      writePosCmd(servo_[read_servo_index_].id_, servo_[read_servo_index_].goal_position_);
+      writePosCmd(servo_[read_servo_index_].id_, servo_[read_servo_index_].getInternalGoalPosition());
     }
   else
     {
@@ -222,7 +222,7 @@ HAL_StatusTypeDef KondoServo::read(uint8_t* data,  uint32_t timeout)
 
 void KondoServo::setTorqueFromPresetnPos(uint8_t servo_index)
 {
-  if(servo_[servo_index].torque_enable_) servo_[servo_index].goal_position_ = servo_[servo_index].present_position_;
+  if(servo_[servo_index].torque_enable_) servo_[servo_index].goal_position_ = servo_[servo_index].present_position_ / servo_[servo_index].resolution_ratio_;
 }
 
 void KondoServo::registerPos()
