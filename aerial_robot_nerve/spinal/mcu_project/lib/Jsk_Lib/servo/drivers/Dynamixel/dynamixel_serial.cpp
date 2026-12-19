@@ -216,8 +216,8 @@ void DynamixelSerial::setTorque(uint8_t servo_index)
 
 void DynamixelSerial::setTorqueFromPresetnPos(uint8_t servo_index)
 {
-  ServoData& s = servo_[servo_index];
-  if(s.torque_enable_) s.goal_position_ = s.present_position_;
+  // goal_position_ follows the present position while the torque is off (see readStatusPacket),
+  // so the servo is turned on at the current position, same as neuron
   instruction_buffer_.push(std::make_pair(INST_SET_TORQUE, servo_index));
 }
 
@@ -799,6 +799,11 @@ int8_t DynamixelSerial::readStatusPacket(uint8_t status_packet_instruction)
                     }
                     s->setPresentPosition(present_position);
                   }
+
+                  // update goal position with internal servo encoder when the servo is off (same as neuron)
+                  if (!s->torque_enable_) {
+                    s->goal_position_ = (present_position + s->internal_offset_) / s->resolution_ratio_;
+                  }
 		}
                 return 0;
 	}
@@ -1068,7 +1073,7 @@ void DynamixelSerial::cmdSyncWriteGoalPosition()
 	uint8_t parameters[INSTRUCTION_PACKET_SIZE];
 
 	for (unsigned int i = 0; i < servo_num_; i++) {
-		int32_t goal_position = servo_[i].getGoalPosition();
+		int32_t goal_position = servo_[i].getInternalGoalPosition();
 		parameters[i * 4 + 0] = (uint8_t)((int32_t)(goal_position) & 0xFF);
 		parameters[i * 4 + 1] = (uint8_t)(((int32_t)(goal_position) >> 8) & 0xFF);
 		parameters[i * 4 + 2] = (uint8_t)(((int32_t)(goal_position) >> 16) & 0xFF);
