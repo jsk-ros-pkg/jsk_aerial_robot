@@ -17,7 +17,8 @@
 class ServoData {
 public:
 	ServoData(){}
-  ServoData(uint8_t id): id_(id), torque_enable_(false), first_get_pos_flag_(true), internal_offset_(0){}
+  ServoData(uint8_t id): id_(id), present_position_(0), goal_position_(0), internal_offset_(0), resolution_ratio_(1),
+                         torque_enable_(false), first_get_pos_flag_(true){}
 
 	uint8_t id_;
   	int32_t present_position_;
@@ -47,8 +48,10 @@ public:
 	void updateHomingOffset() { homing_offset_ = calib_value_ - present_position_;}
 	void setPresentPosition(int32_t present_position) {present_position_ = present_position + internal_offset_;}
 	int32_t getPresentPosition() const {return present_position_;}
-	void setGoalPosition(int32_t goal_position) {goal_position_ = resolution_ratio_ * goal_position - internal_offset_;}
+	// goal_position_ is kept in the joint coordinate (same as neuron); converted to the servo coordinate when sent
+	void setGoalPosition(int32_t goal_position) {goal_position_ = goal_position;}
         int32_t getGoalPosition() const {return goal_position_;}
+        int32_t getInternalGoalPosition() const {return resolution_ratio_ * goal_position_ - internal_offset_;}
         float getAngleScale() const {return angle_scale_;}
         uint16_t getZeroPointOffset() const {return zero_point_offset_;}
   
