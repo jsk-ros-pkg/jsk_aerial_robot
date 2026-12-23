@@ -36,6 +36,7 @@ catkin_package(
 
 include_directories(
   include
+  $<TARGET_PROPERTY:pinocchio::pinocchio,INTERFACE_INCLUDE_DIRECTORIES>
   ${catkin_INCLUDE_DIRS}
   ${EIGEN3_INCLUDE_DIRS}
   ${urdfdom_headers_INCLUDE_DIRS}
