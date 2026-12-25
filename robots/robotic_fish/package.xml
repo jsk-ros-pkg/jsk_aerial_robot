@@ -65,8 +65,6 @@
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>rosbag</exec_depend>
-  <exec_depend>std_srvs</exec_depend>
-  <exec_depend>cfs_sensor</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
 
 

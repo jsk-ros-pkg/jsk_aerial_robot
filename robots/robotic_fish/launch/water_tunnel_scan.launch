@@ -1,13 +1,11 @@
 <?xml version="1.0"?>
 <launch>
-  <!-- Each computer uses its own local ROS master. No joystick or power/PWM test. -->
-  <arg name="role" default="fish" doc="fish onboard, force on the sensor computer"/>
-  <arg name="start_at" default="0" doc="Shared Unix preparation-end time; fish 0 chooses now + 30 s"/>
+  <!-- Runs onboard with the local master and an independently started bridge. -->
+  <arg name="prepare_seconds" default="30.0" doc="Zero-velocity preparation, at least 30 seconds"/>
   <arg name="bag_dir" default="$(env HOME)/ros/rosbag"/>
   <arg name="speeds_pi" default="[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]"/>
   <arg name="settle_seconds" default="3.0"/>
   <arg name="measure_seconds" default="10.0"/>
-  <arg name="calibration_seconds" default="3.0"/>
   <arg name="baseline_seconds" default="2.0"/>
   <arg name="ramp_down_seconds" default="3.0"/>
   <arg name="tail_seconds" default="2.0"/>
@@ -18,30 +16,12 @@
   <arg name="motor_vari_min_rate" default="0.05"/>
   <arg name="motor_vari_dec_speed" default="18.84955592153876"/>
   <arg name="motor_vari_speed" default="31.41592653589793"/>
-  <arg name="start_force_sensor" default="true"/>
-  <arg name="force_sensor" default="CFS034CA301U"/>
-  <arg name="force_port" default="/dev/ttyACM0"/>
-  <arg name="force_topic" default="/cfs/data"/>
-  <arg name="calibration_service" default="/cfs_sensor_calib"/>
-  <arg name="calibrate" default="true"/>
-
-  <group if="$(eval arg('role') == 'force' and arg('start_force_sensor'))">
-    <node name="water_tunnel_force_sensor" pkg="cfs_sensor" type="cfs_node" output="screen">
-      <rosparam file="$(find cfs_sensor)/config/$(arg force_sensor).yaml" command="load"/>
-      <param name="cfs_default_device_name" value="$(arg force_port)"/>
-      <param name="cfs_sensor_pub_name" value="$(arg force_topic)"/>
-      <param name="cfs_sensor_calib_srv_name" value="$(arg calibration_service)"/>
-    </node>
-  </group>
-
   <node name="water_tunnel_scan" pkg="robotic_fish" type="water_tunnel_scan.py" output="screen" required="true">
-    <param name="role" value="$(arg role)"/>
-    <param name="start_at" value="$(arg start_at)" type="double"/>
+    <param name="prepare_seconds" value="$(arg prepare_seconds)"/>
     <param name="bag_dir" value="$(arg bag_dir)"/>
     <rosparam param="speeds_pi" subst_value="true">$(arg speeds_pi)</rosparam>
     <param name="settle_seconds" value="$(arg settle_seconds)"/>
     <param name="measure_seconds" value="$(arg measure_seconds)"/>
-    <param name="calibration_seconds" value="$(arg calibration_seconds)"/>
     <param name="baseline_seconds" value="$(arg baseline_seconds)"/>
     <param name="ramp_down_seconds" value="$(arg ramp_down_seconds)"/>
     <param name="tail_seconds" value="$(arg tail_seconds)"/>
@@ -52,8 +32,5 @@
     <param name="motor_vari_min_rate" value="$(arg motor_vari_min_rate)"/>
     <param name="motor_vari_dec_speed" value="$(arg motor_vari_dec_speed)"/>
     <param name="motor_vari_speed" value="$(arg motor_vari_speed)"/>
-    <param name="force_topic" value="$(arg force_topic)"/>
-    <param name="calibration_service" value="$(arg calibration_service)"/>
-    <param name="calibrate" value="$(arg calibrate)"/>
   </node>
 </launch>
