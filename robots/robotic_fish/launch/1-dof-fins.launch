@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<launch>
+  <!-- Run the Spinal bridge separately, as for vertical_auto.launch. -->
+  <arg name="role" default="all" doc="choose between [onboard, joystick, all]"/>
+  <arg name="joy_dev" default="/dev/input/js0"/>
+  <arg name="joy_dead_zone" default="0.1"/>
+  <arg name="servo_range" default="1024" doc="Manual travel and maximum oscillation amplitude (ticks)"/>
+  <arg name="auto_center_range" default="512" doc="Maximum oscillation center offset (ticks)"/>
+  <arg name="auto_frequency" default="1.5" doc="Tail oscillation frequency (Hz)"/>
+  <arg name="auto_amplitude" default="512" doc="Initial oscillation amplitude (ticks)"/>
+  <arg name="auto_amplitude_rate" default="64" doc="Full-trigger amplitude change (ticks/s)"/>
+  <arg name="auto_amplitude_step" default="64" doc="Amplitude change per D-pad press (ticks)"/>
+
+  <group if="$(eval arg('role') in ['onboard', 'all'])">
+    <node pkg="robotic_fish" type="1-dof-fins.py" name="one_dof_fins" output="screen" required="true">
+      <param name="joy_dead_zone" value="$(arg joy_dead_zone)" type="double"/>
+      <param name="servo_range" value="$(arg servo_range)" type="int"/>
+      <param name="auto_center_range" value="$(arg auto_center_range)" type="int"/>
+      <param name="auto_frequency" value="$(arg auto_frequency)" type="double"/>
+      <param name="auto_amplitude" value="$(arg auto_amplitude)" type="double"/>
+      <param name="auto_amplitude_rate" value="$(arg auto_amplitude_rate)" type="double"/>
+      <param name="auto_amplitude_step" value="$(arg auto_amplitude_step)" type="double"/>
+    </node>
+  </group>
+
+  <group if="$(eval arg('role') in ['joystick', 'all'])">
+    <node pkg="joy" type="joy_node" name="joy_node" output="screen">
+      <param name="dev" value="$(arg joy_dev)"/>
+      <param name="coalesce_interval" value="0.025"/>
+    </node>
+  </group>
+</launch>
