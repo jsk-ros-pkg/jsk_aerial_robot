@@ -14,7 +14,7 @@ from geometry_msgs.msg import Twist
 from sensor_msgs.msg import Joy
 
 class Teleop():
-    def __init__(self):
+    def __init__(self, enable_inputs=True, start_timer=True):
 
         self.joy_dead_zone = rospy.get_param('~joy_dead_zone', 0.1)
         self.max_val = rospy.get_param('~max_val', 250)
@@ -49,13 +49,15 @@ class Teleop():
         self.servo_cmd_pub = rospy.Publisher('/servo/target_states', ServoControlCmd, queue_size=1)
         self.motor_cmd_pub = rospy.Publisher('/servo/extended_cmds', ServoExtendedCmds, queue_size=1)
 
-        self.joy_sub = rospy.Subscriber('/joy', Joy, self._joyCallback)
-        self.twist_sub = rospy.Subscriber('/cmd_vel', Twist, self._twistCallback)
+        if enable_inputs:
+            self.joy_sub = rospy.Subscriber('/joy', Joy, self._joyCallback)
+            self.twist_sub = rospy.Subscriber('/cmd_vel', Twist, self._twistCallback)
         self.servo_pos_sub = rospy.Subscriber('/servo/states', ServoStates, self._servoStateCallback)
         self.motor_state_sub = rospy.Subscriber('/servo/extended_states', ServoExtendedStates, self._motorStateCallback)
         self.imu_sub = rospy.Subscriber('/imu', Imu, self._imuCallback)
 
-        self.control_timer = rospy.Timer(rospy.Duration(0.02), self._controlLoop)
+        if start_timer:
+            self.control_timer = rospy.Timer(rospy.Duration(0.02), self._controlLoop)
 
 
     def _servoStateCallback(self, msg):
