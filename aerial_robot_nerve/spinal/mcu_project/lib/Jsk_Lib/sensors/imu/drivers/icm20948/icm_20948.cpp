@@ -195,8 +195,9 @@ bool ICM20948::magReadUT(Vector3f* data)
   bool new_data = magRead(&temp);
   if(!new_data) return false;
 
+  // Align AK09916 Y and Z with the gyro/accelerometer (ICM-20948 DS-000189, Figs. 12-13).
   data->x = (float)(temp.x * 0.15);
-  data->y = (float)(temp.y * 0.15);
+  data->y = (float)(temp.y * -0.15);
   data->z = (float)(temp.z * -0.15);
 
   return true;
