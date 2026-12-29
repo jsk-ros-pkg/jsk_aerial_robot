@@ -1,15 +1,16 @@
 #include <aerial_robot_dynamics/inverse_dynamics/gimbal_solver.h>
-#include "allocation.h"
+#include "gimbal_linearization.h"
 namespace aerial_robot_dynamics
 {
 using namespace id;
-namespace
+namespace id
 {
 // Add angle increments to the same bounded allocation problem. At fixed v,a
 // d(RNEA - B f)/dq includes moving rotor axes, lever arms and link inertia.
 // Contact frames are required to be independent of the selected joints.
-Problem linearize(Robot& robot, const Allocation& allocation, const VectorXd& q, const VectorXd& v, const VectorXd& a,
-                  const VectorXd& thrust, const std::vector<Joint>& joints, const GimbalOptions& opt, double radius)
+Problem linearizeGimbals(Robot& robot, const Allocation& allocation, const VectorXd& q, const VectorXd& v,
+                         const VectorXd& a, const VectorXd& thrust, const std::vector<Joint>& joints,
+                         const GimbalOptions& opt, double radius)
 {
   const auto& p = allocation.qp;
   const int n = p.A.cols(), k = joints.size(), r = p.C.rows();
@@ -55,7 +56,21 @@ Problem linearize(Robot& robot, const Allocation& allocation, const VectorXd& q,
   }
   return step;
 }
-}  // namespace
+void validateGimbals(const Model& m, const VectorXd& seed, const std::vector<Joint>& joints,
+                     const std::vector<Contact>& contacts)
+{
+  for (auto j : joints)
+  {
+    const int iq = m.joints[j].idx_q();
+    if (seed[iq] < m.lowerPositionLimit[iq] || seed[iq] > m.upperPositionLimit[iq])
+      throw std::invalid_argument("Gimbal seed outside limits");
+    for (const auto& c : contacts)
+      for (auto parent = m.frames[m.getFrameId(c.frame)].parentJoint; parent; parent = m.parents[parent])
+        if (parent == j)
+          throw std::invalid_argument("Optimized joint moves a contact frame: " + c.frame);
+  }
+}
+}  // namespace id
 GimbalInverseDynamicsSolver::GimbalInverseDynamicsSolver(Robot& robot, GimbalOptions gimbals,
                                                          InverseDynamicsOptions options)
   : InverseDynamicsSolver(robot, std::move(options)), gimbals_(std::move(gimbals))
@@ -76,16 +91,7 @@ Result GimbalInverseDynamicsSolver::solve(const VectorXd& seed, const VectorXd& 
   const auto& opt = gimbals_;
   const auto joints = indices(m, opt.joints);
   const int k = joints.size();
-  for (auto j : joints)
-  {
-    const int iq = m.joints[j].idx_q();
-    if (seed[iq] < m.lowerPositionLimit[iq] || seed[iq] > m.upperPositionLimit[iq])
-      throw std::invalid_argument("Gimbal seed outside limits");
-    for (const auto& c : contacts_)
-      for (auto parent = m.frames[m.getFrameId(c.frame)].parentJoint; parent; parent = m.parents[parent])
-        if (parent == j)
-          throw std::invalid_argument("Optimized joint moves a contact frame: " + c.frame);
-  }
+  validateGimbals(m, seed, joints, contacts_);
   Result result;
   result.q = seed;
   auto& q = result.q;
@@ -104,8 +110,8 @@ Result GimbalInverseDynamicsSolver::solve(const VectorXd& seed, const VectorXd& 
   for (int iter = 0; iter < opt.max_iterations; ++iter)
   {
     ++result.iterations;
-    const Problem step =
-        linearize(robot_, allocation, q, v, a, x.segment(allocation.actuators, allocation.rotors), joints, opt, radius);
+    const Problem step = linearizeGimbals(robot_, allocation, q, v, a,
+                                          x.segment(allocation.actuators, allocation.rotors), joints, opt, radius);
     VectorXd y;
     if (!step.minimize(y, tol) && (exact || !step.minimize(y, tol, true)))
     {
