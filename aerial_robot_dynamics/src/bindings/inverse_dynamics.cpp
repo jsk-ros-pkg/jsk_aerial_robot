@@ -1,3 +1,4 @@
+#include <aerial_robot_dynamics/stability/wrench_margin.h>
 #include <aerial_robot_dynamics/robot_model.h>
 #include <aerial_robot_dynamics/inverse_dynamics/gimbal_solver.h>
 #include <boost/python.hpp>
@@ -116,4 +117,41 @@ void bindInverseDynamics()
       .def("solve_static", &S::solveStatic);
   bp::class_<GimbalInverseDynamicsSolver, bp::bases<S>, boost::noncopyable>("GimbalInverseDynamicsSolver", bp::no_init)
       .def(bp::init<PinocchioRobotModel&, G, bp::optional<O>>()[KeepRobot()]);
+  using M = WrenchMarginOptions;
+  using T = WrenchMarginResult;
+  using E = WrenchMarginEvaluator;
+  bp::enum_<MarginMethod>("MarginMethod")
+      .value("ROBUST_LP", MarginMethod::RobustLP)
+      .value("DIRECTIONAL_LP", MarginMethod::DirectionalLP);
+  bp::class_<M> margin("WrenchMarginOptions");
+  margin.def_readwrite("method", &M::method).def_readwrite("frame", &M::frame);
+  margin.add_property("gimbal_joints", &names<M, &M::gimbal_joints>, &setNames<M, &M::gimbal_joints>)
+      .def_readwrite("response_time", &M::response_time)
+      .def_readwrite("angle_cap", &M::angle_cap)
+      .def_readwrite("verification_scale", &M::verification_scale)
+      .def_readwrite("verify_gimbal", &M::verify_gimbal)
+      .def_readwrite("refinement_steps", &M::refinement_steps)
+      .def_readwrite("backtracking_steps", &M::backtracking_steps);
+  vectorProperty<&M::scales>(margin, "scales");
+  vectorProperty<&M::vertices>(margin, "vertices");
+  vectorProperty<&M::offset>(margin, "offset");
+  bp::class_<T>("WrenchMarginResult", bp::no_init)
+      .def_readonly("solved", &T::solved)
+      .def_readonly("status", &T::status)
+      .def_readonly("margin", &T::margin)
+      .def_readonly("fixed_margin", &T::fixed_margin)
+      .def_readonly("linearized_margin", &T::linearized_margin)
+      .def_readonly("verified", &T::verified)
+      .add_property(
+          "gimbal_deltas", +[](const T& r) { return r.gimbal_deltas; })
+      .add_property(
+          "directional_margins", +[](const T& r) { return r.directional_margins; });
+  bp::class_<E, bp::bases<S>, boost::noncopyable>("WrenchMarginEvaluator", bp::no_init)
+      .def(bp::init<PinocchioRobotModel&, bp::optional<M, O>>()[KeepRobot()])
+      .def("evaluate", &E::evaluate)
+      .def("evaluate_static", &E::evaluateStatic)
+      .def(
+          "feasible_static",
+          +[](const E& e, const Eigen::VectorXd& q, double minimum) { return e.feasibleStatic(q, minimum); },
+          (bp::arg("q"), bp::arg("minimum")));
 }
