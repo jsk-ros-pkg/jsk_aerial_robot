@@ -381,5 +381,225 @@ class Solvers(unittest.TestCase):
             d.GimbalInverseDynamicsSolver(r, g)
 
 
+class WrenchMargin(unittest.TestCase):
+    methods = (d.MarginMethod.ROBUST_LP, d.MarginMethod.DIRECTIONAL_LP)
+
+    def test_contact_and_thrust_share(self):
+        r = robot()
+        q = pin.neutral(r.model)
+        opt = d.InverseDynamicsOptions()
+        opt.thrust_share = 0.5
+        c = contact(d.ContactType.POINT)
+        c.max_force = np.array([np.inf, np.inf, 7.0])
+        w = d.ExternalWrench()
+        w.frame = "base"
+        w.force = np.array([0.0, 0.0, -1.0])
+        for method in self.methods:
+            mo = d.WrenchMarginOptions()
+            mo.method = method
+            mo.vertices = np.array([np.eye(6)[2], -np.eye(6)[2]])
+            mo.scales = np.array([1.0, 1.0, 2.0, 1.0, 1.0, 1.0])
+            s = d.WrenchMarginEvaluator(r, mo, opt)
+            s.add_contact(c)
+            s.add_external_wrench(w)
+            v = np.zeros(r.model.nv)
+            a = v.copy()
+            a[2] = 0.5
+            load = 1.1 * (9.81 + a[2]) + 1
+            z = s.evaluate(q, v, a)
+            self.assertTrue(z.solved, z.status)
+            self.assertAlmostEqual(z.margin, (14 - load) / 2)
+            if method == d.MarginMethod.DIRECTIONAL_LP:
+                np.testing.assert_allclose(z.directional_margins, [load / 2, (14 - load) / 2])
+
+    def test_threshold_feasibility(self):
+        r = robot()
+        q = pin.neutral(r.model)
+        opt = d.InverseDynamicsOptions()
+        opt.use_thrust = False
+        s = d.WrenchMarginEvaluator(r, d.WrenchMarginOptions(), opt)
+        self.assertFalse(s.feasible_static(q, 0.0))
+        c = contact(d.ContactType.SURFACE)
+        s.add_contact(c)
+        limit = 1.1 * 9.81 * c.half_width
+        for threshold in (0.0, limit, limit + 1e-4):
+            self.assertEqual(s.feasible_static(q, threshold), threshold <= limit)
+        for threshold in (-1.0, np.inf, np.nan):
+            with self.assertRaises(ValueError):
+                s.feasible_static(q, threshold)
+
+    def test_friction_and_moment(self):
+        r = robot()
+        q = pin.neutral(r.model)
+        opt = d.InverseDynamicsOptions()
+        opt.use_thrust = False
+        c = contact(d.ContactType.SURFACE)
+        weight = 1.1 * 9.81
+        for method in self.methods:
+            mo = d.WrenchMarginOptions()
+            mo.method = method
+            s = d.WrenchMarginEvaluator(r, mo, opt)
+            s.add_contact(c)
+            z = s.evaluate_static(q)
+            self.assertTrue(z.solved, z.status)
+            self.assertAlmostEqual(z.margin, weight * c.half_width)
+            if method == d.MarginMethod.DIRECTIONAL_LP:
+                self.assertAlmostEqual(z.directional_margins[0], weight * c.friction / np.sqrt(2))
+                self.assertTrue(np.isinf(z.directional_margins[8]))
+            s.clear_contacts()
+            self.assertEqual(s.evaluate_static(q).status, "nominal_infeasible")
+
+    def test_zero_margin_and_offset_torque(self):
+        r = robot(effort=0.2)
+        q = pin.neutral(r.model)
+        for method in self.methods:
+            mo = d.WrenchMarginOptions()
+            mo.method = method
+            z = d.WrenchMarginEvaluator(r, mo).evaluate_static(q)
+            self.assertTrue(z.solved, z.status)
+            self.assertAlmostEqual(z.margin, 0)
+            mo.frame = "tilt"
+            mo.offset = np.array([0.5, 0.0, 0.0])
+            mo.vertices = np.eye(6)[2:3]
+            s = d.WrenchMarginEvaluator(r, mo)
+            s.add_contact(contact(d.ContactType.SURFACE))
+            self.assertAlmostEqual(s.evaluate_static(q).margin, 0.4)
+
+    def test_asymmetric_nominal_and_unbounded(self):
+        r = robot()
+        q = pin.neutral(r.model)
+        opt = d.InverseDynamicsOptions()
+        opt.use_thrust = False
+        for method in self.methods:
+            mo = d.WrenchMarginOptions()
+            mo.method = method
+            mo.vertices = np.eye(6)[2:3]
+            # Upward disturbance alone could support the weight, but zero cannot.
+            z = d.WrenchMarginEvaluator(r, mo, opt).evaluate_static(q)
+            self.assertFalse(z.solved)
+            self.assertEqual(z.status, "nominal_infeasible")
+            mo.vertices = -np.eye(6)[2:3]
+            s = d.WrenchMarginEvaluator(r, mo, opt)
+            s.add_contact(contact(d.ContactType.POINT))
+            z = s.evaluate_static(q)
+            self.assertEqual(z.status, "unbounded")
+            self.assertTrue(np.isinf(z.margin))
+
+    def test_invalid_vertices(self):
+        mo = d.WrenchMarginOptions()
+        mo.vertices = np.zeros((2, 6))
+        with self.assertRaises(ValueError):
+            d.WrenchMarginEvaluator(robot(), mo)
+
+
+class GimbalResponse(unittest.TestCase):
+    def options(self, t=0.02):
+        o = d.WrenchMarginOptions()
+        o.gimbal_joints = ["gimbal"]
+        o.response_time = t
+        o.vertices = np.array([np.eye(6)[0], -np.eye(6)[0]])
+        return o
+
+    def test_time_velocity_and_angle_cap(self):
+        r = robot()
+        q = pin.neutral(r.model)
+        weight = 1.1 * 9.81
+        for method in WrenchMargin.methods:
+            for t in (0.0, 0.01, 0.02, 0.1):
+                o = self.options(t)
+                o.method = method
+                result = d.WrenchMarginEvaluator(r, o).evaluate_static(q)
+                self.assertTrue(result.solved and result.verified, result.status)
+                self.assertAlmostEqual(result.fixed_margin, 0.0)
+                limit = min(t * 3.0, o.angle_cap)
+                self.assertAlmostEqual(result.margin, weight * limit, places=6)
+                if not t:
+                    continue
+                angles = result.gimbal_deltas.reshape(2)
+                self.assertLessEqual(np.max(abs(angles)), limit + 1e-9)
+                # Exact force balance requires tan(theta), not the small-angle approximation.
+                np.testing.assert_allclose(weight * np.tan(angles), [-result.margin, result.margin], atol=1e-6)
+                for sign, theta in zip([1, -1], angles):
+                    trial = q.copy()
+                    trial[-1] += theta
+                    w = d.ExternalWrench()
+                    w.frame = "base"
+                    w.force = np.array([sign * result.margin, 0.0, 0.0])
+                    check = d.InverseDynamicsSolver(r)
+                    check.add_external_wrench(w)
+                    self.assertTrue(check.solve_static(trial).solved)
+
+    def test_threshold_response(self):
+        r = robot()
+        q = pin.neutral(r.model)
+        for t in (0.0, 0.02):
+            s = d.WrenchMarginEvaluator(r, self.options(t))
+            for threshold in (0.0, 0.6, 0.7):
+                self.assertEqual(s.feasible_static(q, threshold), threshold <= s.evaluate_static(q).margin)
+
+    def test_linearization_overestimate(self):
+        r = robot()
+        q = pin.neutral(r.model)
+        o = self.options(0.1)
+        # An upward component unloads the rotor and reduces its lateral gain.
+        o.vertices = np.array([[1.0, 0.0, 1.0, 0.0, 0.0, 0.0]])
+        o.verify_gimbal = False
+        estimate = d.WrenchMarginEvaluator(r, o).evaluate_static(q)
+        self.assertFalse(estimate.verified)
+        exact = 1.1 * 9.81 * np.tan(o.angle_cap) / (1 + np.tan(o.angle_cap))
+        self.assertGreater(estimate.margin, exact)
+        with self.assertRaises(ValueError):
+            d.WrenchMarginEvaluator(r, o).feasible_static(q, exact)
+        o.verify_gimbal = True
+        self.assertFalse(d.WrenchMarginEvaluator(r, o).feasible_static(q, (estimate.margin + exact) / 2))
+        z = d.WrenchMarginEvaluator(r, o).evaluate_static(q)
+        self.assertTrue(z.verified and z.solved)
+        self.assertGreater(z.margin, 0.0)
+        self.assertLessEqual(z.margin, exact + 1.0e-6)
+        self.assertAlmostEqual(z.linearized_margin, estimate.margin)
+        o.backtracking_steps = 0
+        z = d.WrenchMarginEvaluator(r, o).evaluate_static(q)
+        self.assertEqual(z.status, "fixed_verification_failed")
+        self.assertAlmostEqual(z.margin, 0.0)
+
+    def test_position_limit_and_known_load(self):
+        r = robot()
+        q = pin.neutral(r.model)
+        q[-1] = 0.95
+        o = self.options(0.1)
+        solver = d.WrenchMarginEvaluator(r, o)
+        w = d.ExternalWrench()
+        w.frame = "base"
+        w.force = np.array([-1.1 * 9.81 * np.tan(q[-1]), 0.0, 0.0])
+        solver.add_external_wrench(w)
+        z = solver.evaluate_static(q)
+        self.assertTrue(z.solved, z.status)
+        self.assertGreater(z.margin, 0.0)
+        self.assertLessEqual(z.gimbal_deltas.max(), 0.05 + 1e-9)
+        self.assertLessEqual(z.margin, 1.1 * 9.81 * (np.tan(1.0) - np.tan(0.95)) + 1e-6)
+
+    def test_invalid_response_and_nominal(self):
+        r = robot()
+        q = pin.neutral(r.model)
+        for joints in ([], ["missing"], ["gimbal", "gimbal"]):
+            o = self.options()
+            o.gimbal_joints = joints
+            with self.assertRaises(ValueError):
+                d.WrenchMarginEvaluator(r, o)
+        for t in [-1.0, np.inf, np.nan]:
+            with self.assertRaises(ValueError):
+                d.WrenchMarginEvaluator(r, self.options(t))
+        s = d.WrenchMarginEvaluator(r, self.options())
+        with self.assertRaises(ValueError):
+            s.evaluate(q, np.ones(r.model.nv), np.zeros(r.model.nv))
+        q[-1] = 0.01
+        self.assertFalse(s.evaluate_static(q).solved)
+        c = contact(d.ContactType.POINT)
+        c.frame = "tilt"
+        s.add_contact(c)
+        with self.assertRaises(ValueError):
+            s.evaluate_static(q)
+
+
 if __name__ == "__main__":
     unittest.main()
