@@ -40,6 +40,7 @@
 #include <aerial_robot_control/PIDConfig.h>
 #include <aerial_robot_msgs/DynamicReconfigureLevels.h>
 #include <aerial_robot_msgs/PoseControlPid.h>
+#include <spinal/RollPitchYawTerm.h>
 #include <angles/angles.h>
 #include <dynamic_reconfigure/server.h>
 
@@ -91,6 +92,7 @@ namespace aerial_robot_control
     virtual void controlCore();
     virtual void sendCmd();
 
+    bool encodeAttitudeGains(spinal::RollPitchYawTerm& gains);
 
     void cfgPidCallback(aerial_robot_control::PIDConfig &config, uint32_t level, std::vector<int> controller_indices);
   };

@@ -29,8 +29,12 @@ generate_messages(DEPENDENCIES std_msgs geometry_msgs)
 
 ## Declare a catkin package
 catkin_package(
+  INCLUDE_DIRS include
   CATKIN_DEPENDS std_msgs geometry_msgs message_runtime
 )
+
+install(DIRECTORY include/${PROJECT_NAME}/
+  DESTINATION ${CATKIN_PACKAGE_INCLUDE_DESTINATION})
 
 
 

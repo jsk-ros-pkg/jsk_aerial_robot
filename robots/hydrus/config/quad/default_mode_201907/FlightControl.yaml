@@ -34,7 +34,6 @@ controller:
   lqi:
     gain_generate_rate: 15.0
     gyro_moment_compensation: true
-    clamp_gain: true
 
     roll_pitch_p: 1000
     roll_pitch_i: 10
@@ -51,4 +50,3 @@ controller:
 
     trans_constraint_weight: 100
     att_control_weight: 1
-

@@ -78,7 +78,6 @@ namespace aerial_robot_control
     std::vector<float> target_base_thrust_;
 
     int lqi_mode_;
-    bool clamp_gain_;
     Eigen::MatrixXd K_;
 
     Eigen::Vector3d lqi_roll_pitch_weight_, lqi_yaw_weight_, lqi_z_weight_;
@@ -99,7 +98,6 @@ namespace aerial_robot_control
     virtual void controlCore() override;
 
     virtual bool optimalGain();
-    virtual void clampGain();
     virtual void publishGain();
 
     virtual void sendCmd() override;
