@@ -16,6 +16,12 @@ find_package(Eigen3 REQUIRED)
 find_package(pinocchio REQUIRED)
 find_package(OsqpEigen REQUIRED)
 find_package(proxsuite REQUIRED)
+find_path(CLP_INCLUDE_DIR coin/ClpSimplex.hpp)
+find_library(CLP_LIBRARY Clp)
+find_library(COINUTILS_LIBRARY CoinUtils)
+if(NOT CLP_INCLUDE_DIR OR NOT CLP_LIBRARY OR NOT COINUTILS_LIBRARY)
+  message(FATAL_ERROR "CLP is required. Install coinor-libclp-dev.")
+endif()
 find_package(urdfdom_headers REQUIRED)
 find_package(eigenpy REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter Development.Module)
@@ -49,12 +55,18 @@ add_library(robot_model
   src/inverse_dynamics/solver.cpp
   src/inverse_dynamics/gimbal_solver.cpp
   src/inverse_dynamics/qp.cpp
+  src/stability/wrench_margin.cpp
+  src/stability/gimbal_response.cpp
+  src/stability/margin_lp.cpp
   )
+target_include_directories(robot_model PRIVATE ${CLP_INCLUDE_DIR})
 target_link_libraries(robot_model
   ${catkin_LIBRARIES}
   pinocchio::pinocchio
   OsqpEigen::OsqpEigen
   proxsuite::proxsuite
+  ${CLP_LIBRARY}
+  ${COINUTILS_LIBRARY}
   )
 
 add_library(robot_model_py MODULE src/python_bindings.cpp src/bindings/inverse_dynamics.cpp)

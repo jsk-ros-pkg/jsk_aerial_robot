@@ -13,6 +13,7 @@
   <build_depend>benchmark</build_depend>
   <depend>eigen</depend>
   <depend>eigenpy</depend>
+  <depend>coinor-libclp-dev</depend>
   <depend>osqp-eigen</depend>
   <depend>proxsuite</depend>
   <depend>pinocchio</depend>

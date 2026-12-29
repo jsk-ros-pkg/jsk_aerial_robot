@@ -52,6 +52,10 @@ class InverseDynamicsSolver
 public:
   explicit InverseDynamicsSolver(PinocchioRobotModel& robot, InverseDynamicsOptions options = {});
   virtual ~InverseDynamicsSolver() = default;
+  const PinocchioRobotModel& robot() const
+  {
+    return robot_;
+  }
   void addContact(const Contact& contact);
   void addExternalWrench(const ExternalWrench& wrench);
   void clearExternalWrenches()
