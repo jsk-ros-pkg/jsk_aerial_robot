@@ -157,6 +157,11 @@ static void MX_NVIC_Init(void);
   // main subrutine for update enach instance
   void coreTask(void const * argument)
   {
+    /* ROS Interface between board and PC.
+       Called after the scheduler starts, same as stm32H7: FreeRTOS objects created
+       before that keep the interrupts for the startup in main() (e.g. CAN RX) masked. */
+    nh_.initNode(&huart1, &rosPubMutexHandle, &Uart1TxSemHandle);
+
     imu_.gyroCalib(true, IMU::GYRO_DEFAULT_CALIB_DURATION); // re-calibrate gyroscope because of the HAL_Delay in spine init
 
     for(;;)
@@ -315,9 +320,6 @@ int main(void)
   /* Initialize interrupts */
   MX_NVIC_Init();
   /* USER CODE BEGIN 2 */
-  /* ROS Interface between board and PC */
-  nh_.initNode(&huart1, &rosPubMutexHandle, &Uart1TxSemHandle);
-
   /* Flash Memory */
   FlashMemory::init(0x08080000, FLASH_SECTOR_6);
   // Sector6: 0x0808 0000 (256KB); https://www.stmcu.jp/download/?dlid=51585_jp
