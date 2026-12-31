@@ -31,6 +31,10 @@ TEST(TauExtByThrustQDerivative, ThrustGenforceDqStaticTorqueTest)
               << std::chrono::duration_cast<std::chrono::microseconds>(end - start).count() / 1000.0 << " ms"
               << std::endl;
 
+    const Eigen::MatrixXd with_gravity =
+        robot_model.computeTauExtByThrustQDerivativeStaticTorqueWithGravity(q, thrust);
+    EXPECT_LT((with_gravity - tauext_by_thrust_q_derivative_ana).cwiseAbs().maxCoeff(), 1e-10);
+
     // Numerical derivative
     start = std::chrono::high_resolution_clock::now();
     Eigen::MatrixXd tauext_by_thrust_q_derivative_num = robot_model.computeTauExtByThrustQDerivativeNum(q, thrust);

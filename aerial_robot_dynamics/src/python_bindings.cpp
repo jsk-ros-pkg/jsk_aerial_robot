@@ -232,6 +232,12 @@ BOOST_PYTHON_MODULE(_robot_model)
       .def("compute_tau_ext_by_thrust_q_derivative_static_torque",
            &PinocchioRobotModel::computeTauExtByThrustQDerivativeStaticTorque,
            (bp::arg("self"), bp::arg("q"), bp::arg("thrust")))
+      .def("computeTauExtByThrustQDerivativeStaticTorqueWithGravity",
+           &PinocchioRobotModel::computeTauExtByThrustQDerivativeStaticTorqueWithGravity,
+           (bp::arg("self"), bp::arg("q"), bp::arg("thrust")))
+      .def("compute_tau_ext_by_thrust_q_derivative_static_torque_with_gravity",
+           &PinocchioRobotModel::computeTauExtByThrustQDerivativeStaticTorqueWithGravity,
+           (bp::arg("self"), bp::arg("q"), bp::arg("thrust")))
       .def("computeTauExtByThrustQDerivativeHessian", &PinocchioRobotModel::computeTauExtByThrustQDerivativeHessian,
            (bp::arg("self"), bp::arg("q"), bp::arg("thrust")))
       .def("compute_tau_ext_by_thrust_q_derivative_hessian",

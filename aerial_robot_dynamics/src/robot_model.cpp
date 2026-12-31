@@ -526,6 +526,19 @@ Eigen::MatrixXd PinocchioRobotModel::computeTauExtByThrustQDerivativeStaticTorqu
   return -dtau_dq;
 }
 
+Eigen::MatrixXd PinocchioRobotModel::computeTauExtByThrustQDerivativeStaticTorqueWithGravity(
+    const Eigen::VectorXd& q, const Eigen::VectorXd& thrust)
+{
+  const auto fext = computeFExtByThrust(thrust);
+  Eigen::MatrixXd dtau_dq = Eigen::MatrixXd::Zero(model_->nv, model_->nv);
+  Eigen::MatrixXd dg_dq = Eigen::MatrixXd::Zero(model_->nv, model_->nv);
+  pinocchio::computeStaticTorqueDerivatives(*model_, *data_, q, fext, dtau_dq);
+  pinocchio::computeGeneralizedGravityDerivatives(*model_, *data_, q, dg_dq);
+
+  // Pinocchio defines static torque as g(q) - tau_ext(q).
+  return dg_dq - dtau_dq;
+}
+
 Eigen::MatrixXd PinocchioRobotModel::computeTauExtByThrustQDerivativeHessian(const Eigen::VectorXd& q,
                                                                              const Eigen::VectorXd& thrust)
 {

@@ -27,22 +27,25 @@ int main(int argc, char** argv)
     aerial_robot_dynamics::addNoise(thrust_vec[i], 0.1);
   }
 
-  benchmark::RegisterBenchmark("ThrustGenforceDqStaticTorqueBenchmark", [&](benchmark::State& state) {
-    size_t idx = 0;
+  using RobotModel = aerial_robot_dynamics::PinocchioRobotModel;
+  auto register_benchmark = [&](const char* name, auto derivative) {
+    benchmark::RegisterBenchmark(name, [&, derivative](benchmark::State& state) {
+      size_t idx = 0;
+      for (auto _ : state)
+      {
+        const auto& q = q_vec[idx & (DATA_SIZE - 1)];
+        const auto& thrust = thrust_vec[idx & (DATA_SIZE - 1)];
+        Eigen::MatrixXd dtau_dq = (pinocchio_robot_model.*derivative)(q, thrust);
+        benchmark::DoNotOptimize(dtau_dq);
+        idx++;
+      }
+    });
+  };
 
-    for (auto _ : state)
-    {
-      const auto& q = q_vec[idx & (DATA_SIZE - 1)];
-      const auto& thrust = thrust_vec[idx & (DATA_SIZE - 1)];
-
-      Eigen::MatrixXd tauext_by_thrust_q_derivative_static_torque =
-          pinocchio_robot_model.computeTauExtByThrustQDerivativeStaticTorque(q, thrust);
-
-      benchmark::DoNotOptimize(tauext_by_thrust_q_derivative_static_torque);
-
-      idx++;
-    }
-  });
+  register_benchmark("ThrustGenforceDqStaticTorqueBenchmark",
+                     &RobotModel::computeTauExtByThrustQDerivativeStaticTorque);
+  register_benchmark("ThrustGenforceDqStaticTorqueWithGravityBenchmark",
+                     &RobotModel::computeTauExtByThrustQDerivativeStaticTorqueWithGravity);
 
   benchmark::Initialize(&argc, argv);
   benchmark::RunSpecifiedBenchmarks();
